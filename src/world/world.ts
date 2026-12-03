@@ -24,7 +24,17 @@ const PALETTE = {
   selectedEdge: '#F4F3EF',
   focus: '#164FAD',
 };
-const TRANSITION_MS = 250;
+/** Critically damped spring angular frequencies (rad/s) for smooth, interruptible camera motion. */
+const VIEW_SPRING_OMEGA = 8;
+const ORBIT_SPRING_OMEGA = 10;
+
+/** Analytical critically damped spring step (zero overshoot, C1 continuous on target changes). */
+function springStep(x: number, v: number, to: number, omega: number, dt: number): [number, number] {
+  const d = x - to;
+  const e = Math.exp(-omega * dt);
+  const b = v + omega * d;
+  return [to + (d + b * dt) * e, (v - omega * b * dt) * e];
+}
 const CASTLE_MAX_HP = 100;
 const LABELS = ['S', '1', '2', '3', '4', '5', 'E'];
 const LABEL_MIN_PX = 22;
@@ -419,13 +429,13 @@ export function createWorld(board: Board, game: Game) {
   range.renderOrder = 4;
   scene.add(range);
 
-  // Camera state: the shown elevation/azimuth/zoom/pan ease toward the target state.
+  // Camera state: the shown elevation/azimuth/zoom/pan follow the target with a critically damped
+  // spring so 2D/iso switches and repeated board rotations stay smooth without stop-start stutters.
   let target: ViewState = { mode: 'iso', rotation: 0, zoom: 1, panX: 0, panZ: 0 };
   let shown = { e: elevation(target), a: azimuth(target), zoom: 1, panX: 0, panZ: 0 };
-  let from = shown;
-  let started = -Infinity;
-  let duration = 0;
-  /** False from a setView until a frame has placed the camera at the target. */
+  let vel = { e: 0, a: 0, zoom: 0, panX: 0, panZ: 0 };
+  let lastPlace = 0;
+  /** False from an animated setView until the spring settles on the target. */
   let settled = true;
   let viewport: Rect = { x: 0, y: 0, w: 1, h: 1 };
   let panels: Rect[] = [];
@@ -436,18 +446,27 @@ export function createWorld(board: Board, game: Game) {
 
   function setView(next: ViewState, animate: boolean) {
     target = next;
-    from = { ...shown };
-    started = performance.now();
-    duration = animate && !reducedMotion.matches ? TRANSITION_MS : 0;
+    const instant = !animate || reducedMotion.matches;
+    if (instant) {
+      shown = {
+        e: elevation(target),
+        a: azimuth(target),
+        zoom: target.zoom,
+        panX: target.panX,
+        panZ: target.panZ,
+      };
+      vel = { e: 0, a: 0, zoom: 0, panX: 0, panZ: 0 };
+      settled = true;
+      // An instant change takes effect now, so picks never see the old projection.
+      place(performance.now());
+      return;
+    }
     settled = false;
-    // An instant change takes effect now, so picks never see the old projection.
-    if (!duration) place(started);
   }
 
   function place(now: number) {
-    const t = duration ? Math.min(1, (now - started) / duration) : 1;
-    const k = t * t * (3 - 2 * t);
-    settled = t >= 1;
+    const dt = lastPlace ? Math.min(0.05, Math.max(0, (now - lastPlace) / 1000)) : 0;
+    lastPlace = now;
     const to = {
       e: elevation(target),
       a: azimuth(target),
@@ -455,13 +474,26 @@ export function createWorld(board: Board, game: Game) {
       panX: target.panX,
       panZ: target.panZ,
     };
-    shown = {
-      e: from.e + (to.e - from.e) * k,
-      a: from.a + (to.a - from.a) * k,
-      zoom: from.zoom + (to.zoom - from.zoom) * k,
-      panX: from.panX + (to.panX - from.panX) * k,
-      panZ: from.panZ + (to.panZ - from.panZ) * k,
-    };
+    if (!settled && dt > 0) {
+      [shown.e, vel.e] = springStep(shown.e, vel.e, to.e, VIEW_SPRING_OMEGA, dt);
+      [shown.a, vel.a] = springStep(shown.a, vel.a, to.a, ORBIT_SPRING_OMEGA, dt);
+      [shown.zoom, vel.zoom] = springStep(shown.zoom, vel.zoom, to.zoom, ORBIT_SPRING_OMEGA, dt);
+      [shown.panX, vel.panX] = springStep(shown.panX, vel.panX, to.panX, ORBIT_SPRING_OMEGA, dt);
+      [shown.panZ, vel.panZ] = springStep(shown.panZ, vel.panZ, to.panZ, ORBIT_SPRING_OMEGA, dt);
+      const done =
+        Math.abs(shown.e - to.e) < 0.005 &&
+        Math.abs(shown.a - to.a) < 0.005 &&
+        Math.abs(shown.zoom - to.zoom) < 0.0005 &&
+        Math.abs(shown.panX - to.panX) < 0.002 &&
+        Math.abs(shown.panZ - to.panZ) < 0.002 &&
+        Math.abs(vel.e) < 0.02 &&
+        Math.abs(vel.a) < 0.02;
+      if (done) {
+        shown = to;
+        vel = { e: 0, a: 0, zoom: 0, panX: 0, panZ: 0 };
+        settled = true;
+      }
+    }
     current = frame(
       { ...target, zoom: shown.zoom, panX: shown.panX, panZ: shown.panZ },
       shown.e,
