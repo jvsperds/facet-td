@@ -255,17 +255,13 @@ export function createWorld(board: Board, game: Game) {
     new THREE.MeshBasicMaterial({ color: PALETTE.selected }),
   );
   selectedFill.position.y = 0.005;
-  const selectedRim = rim(
-    0.96,
-    new THREE.LineBasicMaterial({ color: PALETTE.selectedEdge, depthTest: false }),
-  );
+  const selectedRim = rim(0.96, new THREE.LineBasicMaterial({ color: PALETTE.selectedEdge }));
   const cursor = rim(
     1.04,
     new THREE.LineDashedMaterial({
       color: PALETTE.focus,
       dashSize: 0.12,
       gapSize: 0.08,
-      depthTest: false,
     }),
   );
   cursor.computeLineDistances();
@@ -330,6 +326,7 @@ export function createWorld(board: Board, game: Game) {
   };
   const combineRings = glowRing('#F2B84B');
   const betterRings = glowRing('#6FB7FF');
+  const draftRings = glowRing('#6FE6A8');
   const ringPose = new THREE.Matrix4();
   // The last wave's MVP: two red arcs that circle its tower until the next wave starts (Dota's
   // MVP swirl). Drawn over the walls so the tower reads from any angle.
@@ -571,6 +568,7 @@ export function createWorld(board: Board, game: Game) {
     const breath = reducedMotion.matches ? 0.75 : 0.55 + 0.35 * Math.sin(now / 280);
     (combineRings.material as THREE.MeshBasicMaterial).opacity = breath;
     (betterRings.material as THREE.MeshBasicMaterial).opacity = breath * 0.8;
+    (draftRings.material as THREE.MeshBasicMaterial).opacity = breath * 0.85;
     if (mvpRing.visible && !reducedMotion.matches) mvpRing.rotation.y = now / 600;
     const marked =
       markedCreep === null ? undefined : pieces.creepPoints().find((p) => p.id === markedCreep);
@@ -685,11 +683,12 @@ export function createWorld(board: Board, game: Game) {
       }
       return best;
     },
-    /** Towers to highlight: those that can combine, and those that upgrade or are pinned. */
-    setHighlights(combine: Cell[], better: Cell[]) {
+    /** Towers to highlight: those that can combine, upgrade/pinned, or are ready to pick from the 5-gem draft. */
+    setHighlights(combine: Cell[], better: Cell[], draft: Cell[] = []) {
       for (const [mesh, cells] of [
         [combineRings, combine],
         [betterRings, better],
+        [draftRings, draft],
       ] as const) {
         mesh.count = Math.min(HIGHLIGHTS, cells.length);
         cells.slice(0, HIGHLIGHTS).forEach((c, i) => {
@@ -699,6 +698,10 @@ export function createWorld(board: Board, game: Game) {
         });
         mesh.instanceMatrix.needsUpdate = true;
       }
+    },
+    /** Desaturate existing non-draft towers when all 5 draft gems are placed. */
+    setDimmedTowers(cells: Cell[]) {
+      pieces.setDimmed(cells);
     },
     /** Circle the last wave's MVP tower, or nothing. */
     setMvp(cell: Cell | null) {

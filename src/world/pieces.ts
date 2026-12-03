@@ -347,6 +347,33 @@ export function createPieces(
       );
     return f;
   };
+  const dimmed = new Set<number>();
+  const grayMaterials = new Map<THREE.Material, THREE.Material>();
+  const grayscaleOf = (m: THREE.Material) => {
+    let g = grayMaterials.get(m);
+    if (!g) {
+      g = m.clone();
+      if ('color' in g && g.color instanceof THREE.Color) {
+        const lum = g.color.r * 0.299 + g.color.g * 0.587 + g.color.b * 0.114;
+        g.color.setRGB(lum * 0.65, lum * 0.65, lum * 0.65);
+      }
+      if ('emissive' in g && g.emissive instanceof THREE.Color) g.emissive.multiplyScalar(0.15);
+      grayMaterials.set(m, g);
+    }
+    return g;
+  };
+  const applyTowerMaterials = () => {
+    for (const [k, { obj }] of cells)
+      obj.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        o.userData.solid ??= o.material;
+        o.material = faded.has(obj)
+          ? fadedOf(o.userData.solid)
+          : dimmed.has(k)
+            ? grayscaleOf(o.userData.solid)
+            : o.userData.solid;
+      });
+  };
   function rebuildWalls() {
     for (const id of dirtyChunks) {
       const old = wallChunks.get(id);
@@ -628,14 +655,18 @@ export function createPieces(
         if (faded.has(o) !== hit.has(o) && o.userData.wall) markWall(key(o.userData.cell));
       faded.clear();
       for (const o of hit) faded.add(o);
-      for (const { obj } of cells.values())
-        obj.traverse((o) => {
-          if (!(o instanceof THREE.Mesh)) return;
-          o.userData.solid ??= o.material;
-          o.material = hit.has(obj) ? fadedOf(o.userData.solid) : o.userData.solid;
-        });
+      applyTowerMaterials();
       if (towerFadeChanged) rebuildTowers();
       if (dirtyChunks.size) rebuildWalls();
+    },
+    /** Desaturate existing non-draft towers while the player is choosing among 5 placed gems. */
+    setDimmed(dimCells: Cell[]) {
+      const next = new Set(dimCells.map(key));
+      if (next.size === dimmed.size && [...next].every((k) => dimmed.has(k))) return;
+      dimmed.clear();
+      for (const k of next) dimmed.add(k);
+      applyTowerMaterials();
+      rebuildTowers();
     },
     /** Call after every sim tick. */
     afterStep() {
