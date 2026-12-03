@@ -253,3 +253,47 @@
     grid-row: 1;
   }
 }
+
+/* Mobile (<= 600px): prevent top-bar collisions, tooltip overlap over Hero HUD, and name clipping. */
+@media (max-width: 600px) {
+  .round-clock {
+    top: calc(var(--safe-t, 0px) + 6px);
+    left: auto;
+    right: 8px;
+    transform: none;
+  }
+  .top-left > .draft {
+    position: fixed;
+    top: calc(var(--safe-t, 0px) + 58px);
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-width: none;
+    box-sizing: border-box;
+  }
+  .top-left > .draft .slots > * {
+    flex: 1;
+  }
+  .wave-info {
+    display: none;
+  }
+  .notice-banner {
+    top: calc(var(--safe-t, 0px) + 62px);
+    max-width: calc(100vw - 16px);
+  }
+  body:has(.top-left > .draft) .notice-banner {
+    top: calc(var(--safe-t, 0px) + 150px);
+  }
+  .hero-hud .hero-portrait strong {
+    font-size: 9px;
+    letter-spacing: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+  .selection-stack .slot-cell .tip {
+    top: auto;
+    bottom: calc(100% + 6px);
+  }
+}
