@@ -507,6 +507,32 @@ canvas.pointer-focus:focus-visible {
   color: inherit;
   background: none;
 }
+.selection-actions .context-commands .cmd:not(.wide) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: auto;
+  min-height: 46px;
+  padding: 6px 3px 4px;
+}
+.selection-actions .context-commands .cmd:not(.wide) .cmd-label {
+  position: static;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  clip: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+  font-size: 10px;
+  line-height: 1.1;
+  font-weight: 600;
+  color: inherit;
+  background: none;
+}
 .cmd.refused {
   cursor: not-allowed;
 }

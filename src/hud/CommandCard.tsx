@@ -298,7 +298,6 @@ function Card(p: {
         </div>
         <div class="card-main">
           <div class="card-head">
-            {p.subtitle && <p class="sr-only">{p.subtitle}</p>}
             <span class="spacer" />
             <button
               class="icon-button collapse"
