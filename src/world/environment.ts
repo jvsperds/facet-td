@@ -1049,8 +1049,7 @@ export function createEnvironment(scene: THREE.Scene, spawn: Cell, exit: Cell) {
   // Recomputed per whole degree of camera change, so free rotation stays smooth.
   let lastView = '';
   let shownHeights: number[] = [];
-  /** The view the rock was last cut for, and the columns that cut lowered. */
-  let cutAt = { e: -90, a: 0 };
+  /** The columns that the last rock cut lowered. */
   let lowered = new Set<number>();
   const toCamera = new THREE.Vector3();
   const billboard = new THREE.Matrix4();
@@ -1067,7 +1066,6 @@ export function createEnvironment(scene: THREE.Scene, spawn: Cell, exit: Cell) {
       return;
     }
     lastView = key;
-    cutAt = { e: elevationDeg, a: azimuthDeg };
     const a = (Math.round(azimuthDeg) * Math.PI) / 180;
     const [dx, dz] = [Math.sin(a), Math.cos(a)]; // horizontal direction toward the camera
     const slope = Math.tan((elevationDeg * Math.PI) / 180);
