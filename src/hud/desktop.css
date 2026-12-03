@@ -22,7 +22,6 @@
   :root {
     --desk-top: 60px;
     --desk-right: 340px;
-    --desk-left: 220px;
     --desk-bottom: 72px;
   }
 
@@ -120,9 +119,6 @@
     display: flex;
     gap: 8px;
   }
-  body:has(.meter-panel.dps) .board-tools {
-    left: calc(var(--desk-left) + 16px);
-  }
   .board-tools button {
     border-radius: 22px;
   }
@@ -140,17 +136,12 @@
     transform: translateX(-50%);
   }
 
-  /* Left: this wave's damage list, full height. */
+  /* This wave's damage list floats over the board's top-left corner so showing/hiding it never shifts the camera. */
   .meter-panel.dps {
     position: fixed;
-    inset: var(--desk-top) auto var(--desk-bottom) 0;
-    width: var(--desk-left);
-    max-height: none;
-    border-radius: 0;
-    border: none;
-    border-right: 1px solid #383d44;
-    background: #202327;
-    box-sizing: border-box;
+    top: calc(var(--desk-top) + 12px);
+    left: 16px;
+    max-height: calc(100vh - var(--desk-top) - var(--desk-bottom) - 96px);
     overflow-y: auto;
   }
 
@@ -251,6 +242,11 @@
     background: none;
     grid-column: 2;
     grid-row: 1;
+  }
+  /* Keep hover/focus tooltips above floating board tools and top-bar controls. */
+  .hero-hud:has(.slot-cell:hover, .slot-cell:focus-within),
+  .selection-stack:has(.slot-cell:hover, .slot-cell:focus-within) {
+    z-index: 20;
   }
 }
 
