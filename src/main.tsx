@@ -215,22 +215,30 @@ effect(() => {
 });
 
 // Towers that can combine glow gold; draft gems that keep as a better gem, and the ingredients of
-// pinned recipes, glow blue.
+// pinned recipes, glow blue. When all 5 draft gems are placed, highlight them and grayscale
+// existing towers so the pick candidates stand out.
 effect(() => {
   void ticked.value;
   const g = sim.game;
   const pins = pinnedIngredients(sim.data, pinned.value);
+  const picking = g.draft.length === 5;
   const combine: Cell[] = [];
   const better: Cell[] = [];
+  const draft: Cell[] = [];
+  const dimmed: Cell[] = [];
   for (const gem of g.gems) {
+    const inDraft = g.draft.includes(gem.id);
     if (g.combineOptions(gem.id).length) combine.push(gem.cell);
     else if (
-      (g.draft.includes(gem.id) && (g.keepResult(gem.id, 1).ok || g.keepResult(gem.id, 2).ok)) ||
+      (inDraft && (g.keepResult(gem.id, 1).ok || g.keepResult(gem.id, 2).ok)) ||
       pins.has(gem.name)
     )
       better.push(gem.cell);
+    else if (picking && inDraft) draft.push(gem.cell);
+    if (picking && !inDraft) dimmed.push(gem.cell);
   }
-  world.setHighlights(combine, better);
+  world.setHighlights(combine, better, draft);
+  world.setDimmedTowers(dimmed);
 });
 
 // Fixed-rate sim clock. Pausing stops stepping; queued commands apply on resume.
