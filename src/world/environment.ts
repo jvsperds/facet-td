@@ -1062,8 +1062,7 @@ export function createEnvironment(scene: THREE.Scene, spawn: Cell, exit: Cell) {
   function view(elevationDeg: number, azimuthDeg: number, moving = false) {
     const key = `${Math.round(elevationDeg)}:${Math.round(azimuthDeg)}`;
     if (key === lastView) return;
-    const turn = Math.abs(((azimuthDeg - cutAt.a + 540) % 360) - 180);
-    if (moving && turn < 10 && Math.abs(elevationDeg - cutAt.e) < 5) {
+    if (moving) {
       faceHalos(elevationDeg, azimuthDeg);
       return;
     }
@@ -1093,7 +1092,7 @@ export function createEnvironment(scene: THREE.Scene, spawn: Cell, exit: Cell) {
   }
   /** Halos face the camera, nudged toward it so the rock they stand on does not clip them. */
   function faceHalos(elevationDeg: number, azimuthDeg: number) {
-    const a = (Math.round(azimuthDeg) * Math.PI) / 180;
+    const a = (azimuthDeg * Math.PI) / 180;
     const [dx, dz] = [Math.sin(a), Math.cos(a)];
     const elevation = (elevationDeg * Math.PI) / 180;
     toCamera.set(dx * Math.cos(elevation), Math.sin(elevation), dz * Math.cos(elevation));

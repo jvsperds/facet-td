@@ -25,8 +25,8 @@ const PALETTE = {
   focus: '#164FAD',
 };
 /** Critically damped spring angular frequencies (rad/s) for smooth, interruptible camera motion. */
-const VIEW_SPRING_OMEGA = 10;
-const ORBIT_SPRING_OMEGA = 12;
+const VIEW_SPRING_OMEGA = 8;
+const ORBIT_SPRING_OMEGA = 10;
 
 /** Analytical critically damped spring step (zero overshoot, C1 continuous on target changes). */
 function springStep(x: number, v: number, to: number, omega: number, dt: number): [number, number] {
@@ -484,13 +484,13 @@ export function createWorld(board: Board, game: Game) {
       [shown.panX, vel.panX] = springStep(shown.panX, vel.panX, to.panX, ORBIT_SPRING_OMEGA, dt);
       [shown.panZ, vel.panZ] = springStep(shown.panZ, vel.panZ, to.panZ, ORBIT_SPRING_OMEGA, dt);
       const done =
-        Math.abs(shown.e - to.e) < 0.05 &&
-        Math.abs(shown.a - to.a) < 0.05 &&
-        Math.abs(shown.zoom - to.zoom) < 0.001 &&
-        Math.abs(shown.panX - to.panX) < 0.005 &&
-        Math.abs(shown.panZ - to.panZ) < 0.005 &&
-        Math.abs(vel.e) < 0.2 &&
-        Math.abs(vel.a) < 0.2;
+        Math.abs(shown.e - to.e) < 0.005 &&
+        Math.abs(shown.a - to.a) < 0.005 &&
+        Math.abs(shown.zoom - to.zoom) < 0.0005 &&
+        Math.abs(shown.panX - to.panX) < 0.002 &&
+        Math.abs(shown.panZ - to.panZ) < 0.002 &&
+        Math.abs(vel.e) < 0.02 &&
+        Math.abs(vel.a) < 0.02;
       if (done) {
         shown = to;
         vel = { e: 0, a: 0, zoom: 0, panX: 0, panZ: 0 };
