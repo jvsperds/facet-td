@@ -50,9 +50,12 @@
   .tools .menu-button {
     width: 44px;
     height: 44px;
+    background: #30353c;
+    border: 1px solid #484f59;
+    color: #f4f3ef;
   }
   .round-clock {
-    top: 1px;
+    top: 3px;
     left: 68px;
     transform: none;
     background: none;
@@ -61,19 +64,34 @@
     z-index: 4;
   }
   .stats-panel {
-    top: 10px;
-    left: 340px;
+    top: 0;
+    left: 336px;
     right: auto;
+    height: var(--desk-top);
+    width: auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
     background: none;
     border: none;
     box-shadow: none;
     z-index: 4;
   }
+  .stats-panel > div,
+  .stats-panel .stats-row {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    width: auto;
+    min-width: 0;
+  }
   .wave-info {
     position: fixed;
     top: 12px;
-    left: 590px;
+    left: 540px;
     transform: none;
+    height: 36px;
     z-index: 4;
   }
   .game-controls {
