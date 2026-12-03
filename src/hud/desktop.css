@@ -11,6 +11,12 @@
 .board-tools {
   display: contents;
 }
+/* On < 1101px viewports the Hero HUD already displays Castle HP and Gold, so hide the duplicate top-right stats panel. */
+@media (max-width: 1100px), (max-height: 640px) {
+  body:has(.hero-hud) .stats-panel {
+    display: none;
+  }
+}
 
 @media (min-width: 1101px) and (min-height: 641px) {
   :root {
