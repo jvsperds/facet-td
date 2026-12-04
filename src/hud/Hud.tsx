@@ -532,8 +532,15 @@ export function Hud(props: Props) {
             </div>
           )}
         </div>
-        {game.phase === 'build' && !ended && (
-          <DraftSlots sim={sim} tick={tick} select={selectCell} />
+        {/* Stays mounted (invisible) during waves so its box keeps the camera fit, and the
+            board does not zoom when the build phase starts or ends. */}
+        {!ended && (
+          <DraftSlots
+            sim={sim}
+            tick={tick}
+            select={selectCell}
+            hidden={game.phase !== 'build'}
+          />
         )}
       </div>
       <RoundClock sim={sim} feedback={feedback} paused={paused.value} tick={tick} />
@@ -887,12 +894,28 @@ function StatsPanel({
 }
 
 /** The five gems placed this round, floating over the command card while placing; a filled slot selects its gem. */
-function DraftSlots({ sim, select }: { sim: Sim; tick: number; select: (cell: Cell) => void }) {
+function DraftSlots({
+  sim,
+  select,
+  hidden,
+}: {
+  sim: Sim;
+  tick: number;
+  select: (cell: Cell) => void;
+  hidden: boolean;
+}) {
   const game = sim.game;
   const draft = game.draft.map((id) => game.gems.find((g) => g.id === id)!);
   const picking = draft.length === DRAFT_SIZE;
   return (
-    <section class="draft" data-exclude aria-label="This round">
+    <section
+      class="draft"
+      data-exclude
+      aria-label="This round"
+      aria-hidden={hidden}
+      inert={hidden}
+      style={hidden ? { visibility: 'hidden' } : undefined}
+    >
       <h2 class="draft-title">
         {picking ? (
           'Keep one gem or combine'
