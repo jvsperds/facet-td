@@ -477,18 +477,84 @@ const shotGeometry: Record<Exclude<ShotStyle, 'bolt'>, () => THREE.BufferGeometr
       ),
     ]),
 };
+/**
+ * A directional faceted cleave crescent lying flat in XZ, sweeping along +Z (away from the
+ * attacker) so impacts read as a kinetic cleave wave rather than a symmetrical circle/hex bloom.
+ */
+function cleaveArcGeometry(
+  innerR: number,
+  outerR: number,
+  halfAngle: number,
+  segments: number,
+  spikes = 0,
+): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const positions: number[] = [];
+  for (let i = 0; i < segments; i++) {
+    const u0 = -1 + (2 * i) / segments;
+    const u1 = -1 + (2 * (i + 1)) / segments;
+    const a0 = u0 * halfAngle;
+    const a1 = u1 * halfAngle;
+    // Taper thickness smoothly to razor tips at both ends of the crescent.
+    const t0 = Math.max(0.02, Math.cos((u0 * Math.PI) / 2));
+    const t1 = Math.max(0.02, Math.cos((u1 * Math.PI) / 2));
+    const rOut0 = outerR * (0.86 + 0.14 * t0);
+    const rOut1 = outerR * (0.86 + 0.14 * t1);
+    const rIn0 = rOut0 - (outerR - innerR) * t0;
+    const rIn1 = rOut1 - (outerR - innerR) * t1;
+
+    const ix0 = Math.sin(a0) * rIn0;
+    const iz0 = Math.cos(a0) * rIn0;
+    const ox0 = Math.sin(a0) * rOut0;
+    const oz0 = Math.cos(a0) * rOut0;
+    const ox1 = Math.sin(a1) * rOut1;
+    const oz1 = Math.cos(a1) * rOut1;
+    const ix1 = Math.sin(a1) * rIn1;
+    const iz1 = Math.cos(a1) * rIn1;
+
+    // Raised bevel ridge along the leading edge for 3D faceted feel.
+    positions.push(
+      ix0,
+      0,
+      iz0,
+      ox0,
+      0.04,
+      oz0,
+      ox1,
+      0.04,
+      oz1,
+      ix0,
+      0,
+      iz0,
+      ox1,
+      0.04,
+      oz1,
+      ix1,
+      0,
+      iz1,
+    );
+  }
+  const blade = new THREE.BufferGeometry();
+  blade.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  blade.computeVertexNormals();
+  parts.push(blade);
+
+  for (let k = 0; k < spikes; k++) {
+    const u = spikes === 1 ? 0 : -0.62 + (1.24 * k) / (spikes - 1);
+    const a = u * halfAngle;
+    const spikeLen = 0.28 * (1 - Math.abs(u) * 0.35);
+    const cone = new THREE.ConeGeometry(0.09, spikeLen, 3)
+      .rotateX(Math.PI / 2)
+      .translate(0, 0.03, outerR + spikeLen * 0.45)
+      .rotateY(a);
+    parts.push(cone);
+  }
+  return mergeFaceted(parts);
+}
+
 const impactGeometry: Record<Exclude<ImpactStyle, 'none'>, () => THREE.BufferGeometry> = {
-  // Sharp hexagonal crystal shockwave with 6 faceted outer points.
-  ring: () =>
-    mergeFaceted([
-      new THREE.RingGeometry(0.66, 1, 6).rotateX(-Math.PI / 2),
-      ...[0, 1, 2, 3, 4, 5].map((i) =>
-        new THREE.ConeGeometry(0.12, 0.32, 3)
-          .rotateZ(-Math.PI / 2)
-          .translate(1.06, 0, 0)
-          .rotateY((i * Math.PI) / 3),
-      ),
-    ]),
+  // Directional faceted cleave crescent sweeping away from the attack (3 leading crystal teeth).
+  ring: () => cleaveArcGeometry(0.55, 1.0, Math.PI * 0.42, 6, 3),
   // Six-spoke crystal snowflake lying flat with faceted center prism.
   flake: () =>
     mergeFaceted([
@@ -506,8 +572,12 @@ const impactGeometry: Record<Exclude<ImpactStyle, 'none'>, () => THREE.BufferGeo
           .rotateY((i * Math.PI) / 2 + 0.35),
       ),
     ),
-  // Octagonal ground shockwave matching the board's octagonal tower plinths.
-  wave: () => new THREE.RingGeometry(0.88, 1, 8).rotateX(-Math.PI / 2),
+  // Wide directional cleave shockwave arc for splash attacks (sweeps forward past the target).
+  wave: () =>
+    mergeFaceted([
+      cleaveArcGeometry(0.76, 1.0, Math.PI * 0.48, 8, 5),
+      cleaveArcGeometry(0.54, 0.64, Math.PI * 0.36, 6, 0),
+    ]),
   // Six sharp crystal splinters bursting outward from the hit.
   shards: () =>
     mergeFaceted(
@@ -994,7 +1064,7 @@ export function createEffects(scene: THREE.Scene) {
               qScale: 1,
               impact: 'ring',
               burst: null,
-              start: end,
+              start,
               end,
               color: tint,
               travel: 0,
@@ -1030,7 +1100,7 @@ export function createEffects(scene: THREE.Scene) {
             qScale: 1,
             impact: 'wave',
             burst: null,
-            start: end,
+            start,
             end: new THREE.Vector3(end.x, 0.04, end.z),
             color: baseColor,
             travel: TRAVEL.heavy,
@@ -1356,9 +1426,14 @@ export function createEffects(scene: THREE.Scene) {
         const t = reducedMotion ? 0.4 : Math.max(0, (f.age - f.travel) / IMPACT[f.impact]);
         pose.position.copy(f.end);
         const fade = 1 - t;
+        const dx = f.end.x - f.start.x;
+        const dz = f.end.z - f.start.z;
+        const dist = Math.hypot(dx, dz);
+        const yaw = dist > 1e-4 ? Math.atan2(dx, dz) : (f.seed % 6) * 1.047;
         switch (f.impact) {
           case 'ring':
-            pose.scale.setScalar(reducedMotion ? 0.22 : (0.2 + t * 0.65 * f.size) * fade);
+            pose.rotation.set(0, yaw, 0);
+            pose.scale.setScalar(reducedMotion ? 0.22 : (0.28 + t * 0.72 * f.size) * fade);
             break;
           case 'flake':
             pose.rotation.set(0, t * 1.2, 0);
@@ -1369,10 +1444,11 @@ export function createEffects(scene: THREE.Scene) {
             pose.scale.setScalar((0.3 + t * 0.55) * f.size * fade);
             break;
           case 'wave':
+            pose.rotation.set(0, yaw, 0);
             pose.scale.setScalar(f.size * (reducedMotion ? 1 : 0.2 + 0.8 * t));
             break;
           case 'shards':
-            pose.rotation.set(0, (f.seed % 4) * 0.4, 0);
+            pose.rotation.set(0, yaw, 0);
             pose.scale.setScalar((0.45 + t * 0.7) * f.size * fade);
             break;
         }
