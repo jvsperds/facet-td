@@ -1017,6 +1017,18 @@ export function createEffects(scene: THREE.Scene) {
       strokes.end();
     },
 
+    /** Clear all active projectiles, impacts, strokes and cooldowns (e.g. showroom switch). */
+    clear() {
+      effects.length = 0;
+      lastDrawn.clear();
+      for (const mesh of [...Object.values(shots), ...Object.values(impacts)]) {
+        mesh.count = 0;
+        mesh.instanceMatrix.needsUpdate = true;
+      }
+      strokes.begin();
+      strokes.end();
+    },
+
     /** Glow quads drawn this frame (tests and the perf overlay). */
     get strokeCount() {
       return strokes.count;

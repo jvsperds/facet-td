@@ -117,6 +117,27 @@ test('a lethal hit has a larger death burst than an ordinary hit', () => {
   expect(scaleOf(true)).toBeGreaterThan(scaleOf(false));
 });
 
+test('clear resets active projectiles, impacts, and strokes immediately', () => {
+  const scene = new THREE.Scene();
+  const fx = createEffects(scene);
+  fx.hit(
+    'attack',
+    { ...tower('gemtd_juxingfenhongzuanshi'), name: 'gemtd_juxingfenhongzuanshi' },
+    from,
+    to,
+    false,
+  );
+  fx.hit('attack', tower('gemtd_r1'), from, to, false);
+  fx.frame(0.05, false);
+  expect(fx.strokeCount).toBeGreaterThan(0);
+  expect(mesh(scene, 'combat-projectiles-heavy').count).toBe(1);
+  fx.clear();
+  expect(fx.strokeCount).toBe(0);
+  expect(mesh(scene, 'combat-projectiles-heavy').count).toBe(0);
+  fx.frame(0.05, false);
+  expect(fx.strokeCount).toBe(0);
+});
+
 test('lightning strikes instantly; poison ticks puff; reduced motion skips travel', () => {
   const scene = new THREE.Scene();
   const fx = createEffects(scene);
