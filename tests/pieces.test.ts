@@ -351,3 +351,36 @@ test('invisible creeps render translucent outside true sight and 100% opaque in 
   expect(hiddenAgain.length).toBeGreaterThan(0);
   expect(hiddenAgain.every((m) => m.transparent && m.opacity < 0.5)).toBe(true);
 });
+
+test('zero-damage towers such as Asteriated Ruby do not render attack animations', () => {
+  const sim = new Sim(loadData('classic'), 1);
+  const { game } = sim;
+  const scene = new THREE.Scene();
+  const pieces = createPieces(scene, game);
+  game.gems = [
+    { id: 1, name: 'gemtd_xingcaihongbaoshi', cell: { x: 18, y: 18 }, cooldown: 0, target: 1 },
+  ];
+  game.creeps = [
+    {
+      id: 1,
+      name: 'gemtd_mengzhu',
+      hp: 50,
+      maxHp: 50,
+      armor: 0,
+      speed: 3,
+      x: 20,
+      y: 18,
+      step: 0,
+      fly: false,
+      boss: false,
+      damage: 1,
+    },
+  ];
+  game.events = [{ type: 'attack', from: 1, to: 1, damage: 0, x: 20, y: 18, via: 'attack' }];
+  pieces.afterStep();
+  pieces.frame(1, 0.05);
+  const strokes = scene.getObjectByName('combat-strokes') as THREE.Mesh;
+  const heavy = scene.getObjectByName('combat-projectiles-heavy') as THREE.InstancedMesh;
+  expect(strokes.visible).toBe(false);
+  expect(heavy.count).toBe(0);
+});

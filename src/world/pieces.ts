@@ -792,6 +792,7 @@ export function createPieces(
             attackers.push({ obj, from: obj.position.clone(), age: 0 });
           }
         } else if (e.type === 'attack') {
+          if ((e.via === 'attack' || e.via === 'split') && e.damage <= 0) continue;
           const gem = game.gems.find((g) => g.id === e.from);
           const previous = creeps.get(e.to);
           if (!gem) continue;
@@ -944,8 +945,9 @@ export function createPieces(
       for (const g of game.gems) {
         const obj = cells.get(key(g.cell))?.obj;
         const t = g.target !== null ? creeps.get(g.target) : undefined;
-        // Aura-only towers keep a static model.
-        if (!obj || !game.attacks(g.name)) continue;
+        // Aura-only and zero-damage towers keep a static model.
+        const maxDamage = Number(game.unit(g.name)?.AttackDamageMax ?? 0);
+        if (!obj || !game.attacks(g.name) || maxDamage <= 0) continue;
         // Heads ease toward the target and turn smoothly onto the next one (issue #14).
         const aimer = obj.userData.aimer as ReturnType<typeof createAimer>;
         aimer.update(t?.obj.position.x, t?.obj.position.z, dt, reducedMotion);

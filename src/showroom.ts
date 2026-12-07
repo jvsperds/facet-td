@@ -90,7 +90,8 @@ function buildCatalog(
 ): AssetEntry[] {
   const entries: AssetEntry[] = [];
   const canAttack = (id: string) =>
-    (units[id]?.AttackCapabilities ?? 'DOTA_UNIT_CAP_RANGED_ATTACK') !== 'DOTA_UNIT_CAP_NO_ATTACK';
+    (units[id]?.AttackCapabilities ?? 'DOTA_UNIT_CAP_RANGED_ATTACK') !==
+      'DOTA_UNIT_CAP_NO_ATTACK' && Number(units[id]?.AttackDamageMax ?? 0) > 0;
 
   // 1. Cave Fauna (all 6 archetypes + flying wyrm + armored/magic demo)
   const fauna: [string, string, string, boolean, boolean][] = [
@@ -636,10 +637,16 @@ export function mountShowroom(data: GameData) {
     vEffects.setAurasVisible(!!spec);
   }
 
+  const canTowerAttack = (id: string | null) =>
+    !!id &&
+    (units[id]?.AttackCapabilities ?? 'DOTA_UNIT_CAP_RANGED_ATTACK') !==
+      'DOTA_UNIT_CAP_NO_ATTACK' &&
+    Number(units[id]?.AttackDamageMax ?? 0) > 0;
+
   function fireShowroomShot() {
     const entry = visibleList[currentIdx];
     const spec = activeEffectTower(entry);
-    if (!spec || !dummyTargets.length) return;
+    if (!spec || !canTowerAttack(spec.name ?? null) || !dummyTargets.length) return;
     const muzzleY = currentObj ? towerMuzzleY(currentObj) : 1.2;
     const muzzle = new THREE.Vector3(0, muzzleY, 0);
     const primary = dummyTargets[0].pos;
@@ -866,7 +873,14 @@ export function mountShowroom(data: GameData) {
     scrubInput.style.display = entry.isCreep ? '' : 'none';
 
     const isTower = !!entry.towerId;
+    const hasAttack = canTowerAttack(towerId);
     attackBar.classList.toggle('open', isTower);
+    fireBtn.style.display = hasAttack ? '' : 'none';
+    autoFireBtn.style.display = hasAttack ? '' : 'none';
+    if (!hasAttack && vAutoFire) {
+      vAutoFire = false;
+      autoFireBtn.classList.remove('active');
+    }
     if (!isTower) {
       if (vAttackStage) setAttackStage(false);
     } else if (vAttackStage) {
