@@ -333,17 +333,32 @@ function startGame(params: URLSearchParams) {
     }
   }, 1000 / TICK_HZ);
 
-  // Every gem, recipe and pedal model and icon is built while the board idles, ahead of placement.
-  const towerNames = [
-    ...'dbyrgpqe'
-      .split('')
-      .flatMap((t) => [1, 2, 3, 4, 5, 6].map((q) => `gemtd_${t}${'1'.repeat(q)}`)),
-    ...readRecipes(sim.data).flatMap((r) => [r.result, ...r.ingredients]),
+  // Every gem, recipe, portrait and wave creep icon is prewarmed ahead of play (basic gems &
+  // early creeps first) so portraits never show placeholders when selected.
+  const basicTowerNames = 'dbyrgpqe'
+    .split('')
+    .flatMap((t) => [1, 2, 3, 4, 5, 6].map((q) => `gemtd_${t}${'1'.repeat(q)}`));
+  const recipeTowerNames = [
+    ...new Set(readRecipes(sim.data).flatMap((r) => [r.result, ...r.ingredients])),
   ];
+  const towerNames = [...new Set([...basicTowerNames, ...recipeTowerNames])];
+  const guai =
+    (
+      sim.data.files['lua/addon_game_mode.json'] as
+        { values?: { guai?: Record<string, string> } } | undefined
+    )?.values?.guai ?? {};
+  const creepIcons = [...new Set(Object.values(guai).filter(Boolean))].map((u) => `creep:${u}`);
   prewarmTowers(towerNames);
-  // Icons render only between waves, so the second WebGL context never competes with play.
+  // Background prewarm yields during waves, while urgent on-screen portraits still render right away.
   setIconsBusy(() => sim.game.phase === 'wave');
-  prewarmIcons(towerNames);
+  prewarmIcons([
+    ...basicTowerNames,
+    ...basicTowerNames.map((n) => `portrait:${n}`),
+    ...creepIcons.slice(0, 15),
+    ...recipeTowerNames,
+    ...recipeTowerNames.map((n) => `portrait:${n}`),
+    ...creepIcons.slice(15),
+  ]);
   if (preview) setupPreview(sim, towerNames);
 
   // Test hook for the Playwright smoke test (dev server only).
