@@ -215,6 +215,35 @@ test('basic gem quality scales projectiles and chain towers bounce between creep
   expect(attackOf('gemtd_you235')?.[0]).toBe('line');
 });
 
+test('enemy fields sprout 3D crystals on nearby walls and support auras halo buffed allies', () => {
+  const scene = new THREE.Scene();
+  const fx = createEffects(scene);
+  const volcano = {
+    ...tower('gemtd_xuehonghuoshan'),
+    id: 1,
+    x: 0,
+    z: 0,
+    name: 'gemtd_xuehonghuoshan',
+  };
+  const opal = { ...tower('gemtd_e1'), id: 2, x: 0, z: 0, name: 'gemtd_e1' };
+  const ally = { ...tower('gemtd_d1'), id: 3, x: 2, z: 0, name: 'gemtd_d1' };
+  const farAlly = { ...tower('gemtd_d1'), id: 4, x: 15, z: 15, name: 'gemtd_d1' };
+  fx.setTowers(
+    [volcano, opal, ally, farAlly],
+    [
+      { x: 1, z: 0 },
+      { x: 2, z: 0 },
+    ],
+  );
+  const burnCrystals = mesh(scene, 'field-crystals-burn');
+  expect(burnCrystals.count).toBeGreaterThan(0);
+  expect(burnCrystals.visible).toBe(true);
+  const buffed = mesh(scene, 'aura-buffed-towers');
+  // Both volcano (same cell? d2=0 excluded) and ally (x=2, within opal radius 5.2) -> ally is haloed, farAlly is not.
+  expect(buffed.count).toBe(1);
+  expect(buffed.visible).toBe(true);
+});
+
 test('lightning strikes instantly; poison ticks puff; reduced motion skips travel', () => {
   const scene = new THREE.Scene();
   const fx = createEffects(scene);

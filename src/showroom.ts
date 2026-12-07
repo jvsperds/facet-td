@@ -546,6 +546,24 @@ export function mountShowroom(data: GameData) {
 
   const dummyGroup = new THREE.Group();
   attackStageGroup.add(dummyGroup);
+  // Neighboring walls + allied tower shown when Aura / Field is toggled on, so terrain crust,
+  // wall/tower glaze + 3D crystals, and support-aura resonance halos can be inspected directly.
+  const auraPropsGroup = new THREE.Group();
+  auraPropsGroup.visible = false;
+  const wallPair = buildWallSnippet(
+    [
+      [10, 10],
+      [11, 10],
+    ],
+    [],
+    'bastion',
+  );
+  wallPair.position.set(-0.5, 0, -1);
+  auraPropsGroup.add(wallPair);
+  const allyTower = towerModel('gemtd_d111');
+  allyTower.position.set(1, 0, 1);
+  auraPropsGroup.add(allyTower);
+  attackStageGroup.add(auraPropsGroup);
   let dummyTargets: { pos: THREE.Vector3; limbs: THREE.Object3D[]; flying: boolean }[] = [];
 
   let visibleList: AssetEntry[] = [];
@@ -633,7 +651,26 @@ export function mountShowroom(data: GameData) {
   function syncAuraPreview() {
     const entry = visibleList[currentIdx];
     const spec = vAttackStage && vShowAura ? activeEffectTower(entry) : null;
-    vEffects.setTowers(spec ? [spec] : []);
+    auraPropsGroup.visible = !!spec;
+    if (spec) {
+      const ally: EffectTower = {
+        id: 2,
+        x: 1,
+        z: 1,
+        color: towerColor('gemtd_d111'),
+        abilities: [],
+        name: 'gemtd_d111',
+      };
+      const blocked = [
+        { x: -1, z: -1 },
+        { x: 0, z: -1 },
+        { x: 1, z: 1 },
+        { x: 0, z: 0 },
+      ];
+      vEffects.setTowers([spec, ally], blocked);
+    } else {
+      vEffects.setTowers([]);
+    }
     vEffects.setAurasVisible(!!spec);
   }
 

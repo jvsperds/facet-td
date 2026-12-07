@@ -165,7 +165,7 @@ const MOTE_MOTION: Record<GroundFamily, [height: number, period: number]> = {
 export const fieldLevel = (name: string) => Math.min(3, Number(/(\d+)$/.exec(name)?.[1] ?? 1));
 
 /** Height of the field glaze band on walls and tower bases, in cells. */
-const GLAZE_HEIGHT = 0.12;
+const GLAZE_HEIGHT = 0.36;
 
 /**
  * An open octagonal band hugging a wall or turret footprint (a cell with its corners cut, the
@@ -186,8 +186,7 @@ function sideBand(width: number, height: number, sides: 4 | 8) {
 }
 
 /**
- * Burn: scorched ground. Two octaves of tileable value noise pick subtle warm ash tones. The
- * colour is baked in (the level tint only deepens it); edges wrap so cells join seamlessly.
+ * Burn: charred obsidian rock split by glowing molten lava fissures. Edges wrap seamlessly.
  */
 function burnPixels() {
   const N = 16;
@@ -216,14 +215,16 @@ function burnPixels() {
   for (let y = 0; y < N; y++)
     for (let x = 0; x < N; x++) {
       const n = noise(x, y);
+      // Narrow ridge bands around n ≈ 0.52 read as glowing magma fissures through charred stone.
+      const crack = Math.abs(n - 0.52);
       const [r, g, b, a] =
-        n > 0.72
-          ? [238, 180, 135, 0.2]
-          : n > 0.58
-            ? [229, 159, 120, 0.16]
-            : n > 0.44
-              ? [216, 143, 111, 0.12]
-              : [207, 138, 112, 0.08];
+        crack < 0.045
+          ? [255, 195, 95, 0.2]
+          : crack < 0.095
+            ? [245, 115, 45, 0.16]
+            : n > 0.68
+              ? [180, 95, 65, 0.11]
+              : [95, 55, 48, 0.08];
       px.set([r, g, b, Math.round(a * 255)], (y * N + x) * 4);
     }
   return px;
@@ -245,22 +246,21 @@ export function fieldTexturePixels(family: GroundFamily) {
     px[i] = px[i + 1] = px[i + 2] = Math.round(value * 255);
     px[i + 3] = Math.round(alpha * 255);
   };
-  // Base: a faint mottled layer over the whole cell.
+  // Base: crystalline rime or etched stone wash across the cell.
   for (let y = 0; y < N; y++)
     for (let x = 0; x < N; x++) {
       const r = rand();
       if (family === 'frost')
-        set(x, y, 0.9 + r * 0.1, 0.1 + r * 0.14); // rime
-      else set(x, y, 0.75 + r * 0.25, 0.1 + r * 0.14); // stain
+        set(x, y, 0.88 + r * 0.12, 0.22 + r * 0.18); // glacial rime
+      else set(x, y, 0.72 + r * 0.28, 0.2 + r * 0.16); // corroded stone
     }
-  // Pattern: random walks (crystal branches) or blotches (pits). Edges wrap so
-  // neighbouring cells read as one surface.
-  const walks = family === 'shred' ? 0 : 4;
+  // Pattern: crisp branching ice veins (frost) or glowing acid fractures (shred).
+  const walks = family === 'frost' ? 6 : 4;
   for (let w = 0; w < walks; w++) {
     let x = Math.floor(rand() * N);
     let y = Math.floor(rand() * N);
-    for (let step = 0; step < 9; step++) {
-      set(x, y, 1, 0.4); // ice branch
+    for (let step = 0; step < 10; step++) {
+      set(x, y, 1, family === 'frost' ? 0.65 : 0.55);
       const d = Math.floor(rand() * 4);
       x += [1, -1, 0, 0][d] + (family === 'frost' ? [0, 0, 1, -1][d] : 0);
       y += [0, 0, 1, -1][d];
@@ -276,11 +276,11 @@ export function fieldTexturePixels(family: GroundFamily) {
         [0, 1],
         [1, 1],
       ])
-        set(cx + dx, cy + dy, 0.6, 0.4); // pit
-      set(cx - 1, cy, 1, 0.35); // pit rim
+        set(cx + dx, cy + dy, 0.55, 0.52); // etched pit
+      set(cx - 1, cy, 1, 0.55); // glowing rim
     }
   if (family === 'frost')
-    for (let n = 0; n < 12; n++) set(Math.floor(rand() * N), Math.floor(rand() * N), 1, 0.5); // glint
+    for (let n = 0; n < 16; n++) set(Math.floor(rand() * N), Math.floor(rand() * N), 1, 0.78); // ice facet glint
   return px;
 }
 const AURA_PERIOD = { support: 2.6, burn: 1.4, frost: 3.2, shred: 2.2 };
@@ -623,7 +623,7 @@ void main() {
   vColor = aColor;
   vAlpha = 0.35 * sin(t * 3.14159265);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
-  gl_PointSize = max(1.5, 2.0 * uPixelRatio);
+  gl_PointSize = max(2.2, 3.4 * uPixelRatio);
 }`;
 
 const fieldMoteFragmentShader = /* glsl */ `
@@ -631,10 +631,56 @@ varying vec3 vColor;
 varying float vAlpha;
 
 void main() {
-  if (vAlpha <= 0.005) discard;
-  gl_FragColor = vec4(vColor, vAlpha);
+  vec2 uv = abs(gl_PointCoord * 2.0 - 1.0);
+  float d = 1.0 - (uv.x + uv.y);
+  if (d <= 0.0 || vAlpha <= 0.005) discard;
+  vec3 col = mix(vColor, vec3(1.0), d * 0.45);
+  gl_FragColor = vec4(col, vAlpha * 1.45 * d);
   #include <colorspace_fragment>
 }`;
+
+const MAX_FIELD_CRYSTALS = 1024;
+
+/** 3D faceted crystal formations that sprout on nearby walls, towers and terrain in a field. */
+function fieldCrystalGeometry(family: GroundFamily): THREE.BufferGeometry {
+  if (family === 'frost') {
+    // Three angled hexagonal icicle spires jutting out like glacial rime.
+    return mergeFaceted([
+      new THREE.ConeGeometry(0.06, 0.34, 6).translate(0, 0.17, 0),
+      new THREE.ConeGeometry(0.045, 0.24, 6).rotateZ(0.45).translate(0.07, 0.11, 0.03),
+      new THREE.ConeGeometry(0.04, 0.2, 6)
+        .rotateZ(-0.5)
+        .rotateX(0.35)
+        .translate(-0.06, 0.09, -0.04),
+    ]);
+  }
+  if (family === 'burn') {
+    // Jagged volcanic magma/ember spikes erupting from scorched fissures.
+    return mergeFaceted([
+      new THREE.ConeGeometry(0.075, 0.26, 4).rotateZ(0.18).translate(0, 0.13, 0),
+      new THREE.ConeGeometry(0.055, 0.18, 4).rotateZ(-0.48).translate(-0.07, 0.08, 0.04),
+      new THREE.OctahedronGeometry(0.065, 0).translate(0.06, 0.05, -0.04),
+    ]);
+  }
+  // Shred: fractured angular acid-crystal wedges.
+  return mergeFaceted([
+    new THREE.ConeGeometry(0.06, 0.26, 3).rotateZ(0.35).translate(0.02, 0.12, 0),
+    new THREE.ConeGeometry(0.05, 0.2, 3).rotateZ(-0.55).rotateY(1.1).translate(-0.06, 0.09, 0.02),
+  ]);
+}
+
+/** Octagonal bevelled crystal resonance collar + 4 cardinal prism pips for buffed allied towers. */
+function buffedHaloGeometry(): THREE.BufferGeometry {
+  return mergeFaceted([
+    new THREE.RingGeometry(0.52, 0.62, 8).rotateX(-Math.PI / 2),
+    ...[0, 1, 2, 3].map((i) =>
+      new THREE.OctahedronGeometry(0.075, 0)
+        .scale(0.8, 1.5, 0.8)
+        .translate(0.58, 0.09, 0)
+        .rotateY((i * Math.PI) / 2 + Math.PI / 4),
+    ),
+  ]);
+}
 
 const colorCache = new Map<string, THREE.Color>();
 function cachedColor(hex: string) {
@@ -778,14 +824,32 @@ export function createEffects(scene: THREE.Scene) {
   let fingerSegments = 18;
   let lagunaSegments = 10;
 
-  // Aura rings: a faint fill, a rim and a travelling pulse per ring, all instanced by family
-  // (three draws per family in use), rebuilt when the towers change.
+  // Aura rings: an octagonal crystal rim, subtle fill and travelling pulse per ring, plus a
+  // breathing resonance halo around every allied tower standing inside a support aura.
   const auraGroup = new THREE.Group();
   auraGroup.name = 'tower-auras';
   scene.add(auraGroup);
-  const ringGeometry = new THREE.RingGeometry(0.985, 1, 24).rotateX(-Math.PI / 2);
-  const discGeometry = new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2);
-  const pulseGeometry = new THREE.RingGeometry(0.99, 1, 24).rotateX(-Math.PI / 2);
+  const ringGeometry = new THREE.RingGeometry(0.982, 1, 8).rotateX(-Math.PI / 2);
+  const discGeometry = new THREE.CircleGeometry(1, 8).rotateX(-Math.PI / 2);
+  const pulseGeometry = new THREE.RingGeometry(0.986, 1, 8).rotateX(-Math.PI / 2);
+  const buffedHalo = new THREE.InstancedMesh(
+    buffedHaloGeometry(),
+    new THREE.MeshBasicMaterial({
+      color: AURA_COLOR.support,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+    MAX_AURAS,
+  );
+  buffedHalo.name = 'aura-buffed-towers';
+  buffedHalo.count = 0;
+  buffedHalo.visible = false;
+  buffedHalo.renderOrder = 3;
+  buffedHalo.frustumCulled = false;
+  auraGroup.add(buffedHalo);
+  let buffedAllies: { x: number; z: number; phase: number }[] = [];
   const auraLayer = (geometry: THREE.BufferGeometry, family: AuraFamily, layer: number) => {
     const mesh = new THREE.InstancedMesh(
       geometry,
@@ -876,6 +940,25 @@ export function createEffects(scene: THREE.Scene) {
     return mesh;
   };
   const GROUND: GroundFamily[] = ['burn', 'frost', 'shred'];
+  const fieldCrystalMesh = (family: GroundFamily) => {
+    const mesh = new THREE.InstancedMesh(
+      fieldCrystalGeometry(family),
+      new THREE.MeshStandardMaterial({
+        flatShading: true,
+        roughness: family === 'frost' ? 0.18 : 0.38,
+        metalness: family === 'frost' ? 0.15 : 0.1,
+        emissive: family === 'burn' ? '#ff5510' : family === 'shred' ? '#187a6b' : '#2a5f88',
+        emissiveIntensity: family === 'burn' ? 0.5 : 0.25,
+      }),
+      MAX_FIELD_CRYSTALS,
+    );
+    mesh.name = `field-crystals-${family}`;
+    mesh.count = 0;
+    mesh.visible = false;
+    mesh.frustumCulled = false;
+    fieldGroup.add(mesh);
+    return mesh;
+  };
   const fieldLayers = Object.fromEntries(
     GROUND.map((f) => {
       const map = new THREE.DataTexture(fieldTexturePixels(f), 16, 16);
@@ -886,11 +969,12 @@ export function createEffects(scene: THREE.Scene) {
       return [
         f,
         {
-          tiles: fieldMesh(tileGeometry, map, `field-tiles-${f}`, 0.3),
-          edge: fieldMesh(edgeGeometry, map, `field-edge-${f}`, 0.3),
-          // Solid tint, no texture: the band is thin and the texture's faint alpha would vanish.
-          glaze: fieldMesh(glazeGeometry, null, `field-glaze-${f}`, 0.15),
-          turret: fieldMesh(turretGlazeGeometry, null, `field-turret-${f}`, 0.15),
+          tiles: fieldMesh(tileGeometry, map, `field-tiles-${f}`, f === 'burn' ? 0.85 : 0.48),
+          edge: fieldMesh(edgeGeometry, map, `field-edge-${f}`, f === 'burn' ? 0.85 : 0.48),
+          // Taller translucent glaze climbing nearby walls and tower bases.
+          glaze: fieldMesh(glazeGeometry, null, `field-glaze-${f}`, 0.34),
+          turret: fieldMesh(turretGlazeGeometry, null, `field-turret-${f}`, 0.34),
+          crystals: fieldCrystalMesh(f),
         },
       ];
     }),
@@ -901,6 +985,7 @@ export function createEffects(scene: THREE.Scene) {
       edge: THREE.InstancedMesh;
       glaze: THREE.InstancedMesh;
       turret: THREE.InstancedMesh;
+      crystals: THREE.InstancedMesh;
     }
   >;
   /** Overlapping families stack a hair apart instead of z-fighting. */
@@ -944,12 +1029,12 @@ export function createEffects(scene: THREE.Scene) {
     family: GroundFamily;
     born: number;
   }[] = [];
-  // Additive: an instance colour fading to black fades the ring out.
+  // Additive octagonal pulse wave sweeping outward across enemy fields.
   const fieldPulse = new THREE.InstancedMesh(
-    new THREE.RingGeometry(0.98, 1, 64).rotateX(-Math.PI / 2),
+    new THREE.RingGeometry(0.95, 1, 8).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({
       transparent: true,
-      opacity: 0.12,
+      opacity: 0.22,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     }),
@@ -1200,6 +1285,31 @@ export function createEffects(scene: THREE.Scene) {
             auraPose.compose(auraAt.set(t.x, 0.012, t.z), flat, auraScale.setScalar(radius)),
           );
         }
+      // Identify allied towers standing within any support aura's radius for a resonance halo.
+      buffedAllies = [];
+      const supportAuras = auras.filter((a) => a.family === 'support');
+      if (supportAuras.length) {
+        for (const t of towers) {
+          if (buffedAllies.length >= MAX_AURAS) break;
+          const covered = supportAuras.some((a) => {
+            const dx = t.x - a.x;
+            const dz = t.z - a.z;
+            const d2 = dx * dx + dz * dz;
+            return d2 > 0.01 && d2 <= a.radius * a.radius;
+          });
+          if (covered) buffedAllies.push({ x: t.x, z: t.z, phase: (t.id * 0.43) % 1 });
+        }
+      }
+      buffedHalo.count = buffedAllies.length;
+      buffedHalo.visible = buffedAllies.length > 0;
+      for (let i = 0; i < buffedAllies.length; i++) {
+        const b = buffedAllies[i];
+        buffedHalo.setMatrixAt(
+          i,
+          auraPose.compose(auraAt.set(b.x, 0.24, b.z), flat, auraScale.setScalar(1)),
+        );
+      }
+      if (buffedAllies.length > 0) buffedHalo.instanceMatrix.needsUpdate = true;
       // One pulse ring per field tower; a new or merged tower (new id or name) pulses at once.
       const born = new Map(fieldPulses.map((p) => [p.id, p.born]));
       fieldPulses = [];
@@ -1222,9 +1332,9 @@ export function createEffects(scene: THREE.Scene) {
       const fieldAt = new Set(subTiles.map((tile) => `${tile.family},${tile.x},${tile.z}`));
       const solid = new Set(blocked.map((c) => `${c.x},${c.z}`));
       const placed = {
-        burn: { tiles: 0, edge: 0, glaze: 0, turret: 0 },
-        frost: { tiles: 0, edge: 0, glaze: 0, turret: 0 },
-        shred: { tiles: 0, edge: 0, glaze: 0, turret: 0 },
+        burn: { tiles: 0, edge: 0, glaze: 0, turret: 0, crystals: 0 },
+        frost: { tiles: 0, edge: 0, glaze: 0, turret: 0, crystals: 0 },
+        shred: { tiles: 0, edge: 0, glaze: 0, turret: 0, crystals: 0 },
       };
       moteCount = 0;
       let rnd = 1;
@@ -1272,10 +1382,38 @@ export function createEffects(scene: THREE.Scene) {
             n[part]++,
             tile.family === 'burn' ? BURN_BAND[tile.level - 1] : tint,
           );
+          // Sprout 3D faceted frost icicles / molten crust spikes / corrosive wedges on nearby walls & towers.
+          const clusters = tile.level >= 2 ? 2 : 1;
+          for (let c = 0; c < clusters && n.crystals < MAX_FIELD_CRYSTALS; c++) {
+            const side = Math.floor(random() * 4);
+            const ang = (side * Math.PI) / 2 + (random() - 0.5) * 0.5;
+            const ox = Math.cos(ang) * 0.48;
+            const oz = Math.sin(ang) * 0.48;
+            turn.setFromAxisAngle(UP, random() * Math.PI * 2);
+            const sc = (0.75 + tile.level * 0.16) * (0.85 + random() * 0.35);
+            auraPose.compose(
+              auraAt.set(tile.x + ox, 0.02 + random() * 0.12, tile.z + oz),
+              turn,
+              auraScale.setScalar(sc),
+            );
+            layer.crystals.setMatrixAt(n.crystals, auraPose);
+            layer.crystals.setColorAt(n.crystals++, tint);
+          }
+        } else if (random() < 0.08 * tile.level && n.crystals < MAX_FIELD_CRYSTALS) {
+          // Sparse 3D terrain crystal crust shards on scorched/frozen/corroded floor tiles.
+          turn.setFromAxisAngle(UP, random() * Math.PI * 2);
+          const sc = (0.55 + tile.level * 0.12) * (0.8 + random() * 0.35);
+          auraPose.compose(
+            auraAt.set(tile.x + (random() - 0.5) * 0.72, 0.01, tile.z + (random() - 0.5) * 0.72),
+            turn,
+            auraScale.setScalar(sc),
+          );
+          layer.crystals.setMatrixAt(n.crystals, auraPose);
+          layer.crystals.setColorAt(n.crystals++, tint);
         }
-        // Ambient only: about one cell in ten per level sends a mote (animated on GPU).
+        // Ambient motes rising from the field (animated on GPU).
         if (
-          random() < (tile.family === 'burn' ? 0.04 : 0.1) * tile.level &&
+          random() < (tile.family === 'burn' ? 0.09 : 0.14) * tile.level &&
           moteCount < MAX_FIELD_MOTES
         ) {
           const i = moteCount++;
@@ -1291,7 +1429,7 @@ export function createEffects(scene: THREE.Scene) {
         }
       }
       for (const f of GROUND)
-        for (const part of ['tiles', 'edge', 'glaze', 'turret'] as const) {
+        for (const part of ['tiles', 'edge', 'glaze', 'turret', 'crystals'] as const) {
           const mesh = fieldLayers[f][part];
           mesh.count = placed[f][part];
           mesh.visible = mesh.count > 0;
@@ -1349,6 +1487,18 @@ export function createEffects(scene: THREE.Scene) {
         }
         for (const f of FAMILIES) {
           if (layers[f].pulse.count > 0) layers[f].pulse.instanceMatrix.needsUpdate = true;
+        }
+        if (buffedAllies.length > 0 && !reducedMotion) {
+          for (let i = 0; i < buffedAllies.length; i++) {
+            const b = buffedAllies[i];
+            const breath = 0.96 + 0.08 * Math.sin(clock * 2.6 + b.phase * Math.PI * 2);
+            turn.setFromAxisAngle(UP, clock * 0.45 + b.phase * Math.PI * 2);
+            buffedHalo.setMatrixAt(
+              i,
+              auraPose.compose(auraAt.set(b.x, 0.24, b.z), turn, auraScale.setScalar(breath)),
+            );
+          }
+          buffedHalo.instanceMatrix.needsUpdate = true;
         }
       }
       // Field pulses: a ring sweeps from the tower to the field's edge, fading as it goes.
