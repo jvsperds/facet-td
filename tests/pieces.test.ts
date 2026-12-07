@@ -445,3 +445,33 @@ test('3D MVP banner formats Roman numerals I..X and upgrades to Royal flag at fu
   expect(banner.maxed).toBe(true);
   banner.frame(2.0, true);
 });
+
+test('tower buffs, inherited auras, and debuffs render as instanced 3D effects on towers', () => {
+  const sim = new Sim(loadData('classic'), 1);
+  const { game } = sim;
+  const scene = new THREE.Scene();
+  const pieces = createPieces(scene, game);
+  game.gems = [
+    { id: 1, name: 'gemtd_e1', cell: { x: 18, y: 18 }, cooldown: 0, target: null },
+    {
+      id: 2,
+      name: 'gemtd_d1',
+      cell: { x: 20, y: 18 },
+      cooldown: 0,
+      target: null,
+      holdFire: true,
+      disabledUntil: 9999,
+    },
+  ];
+  pieces.afterStep();
+  pieces.frame(1, 0.05);
+  const speedFx = scene.getObjectByName('tower-fx-speed') as THREE.InstancedMesh;
+  const disarmedFx = scene.getObjectByName('tower-fx-disarmed') as THREE.InstancedMesh;
+  const holdFx = scene.getObjectByName('tower-fx-hold') as THREE.InstancedMesh;
+  expect(speedFx.count).toBeGreaterThanOrEqual(1);
+  expect(speedFx.visible).toBe(true);
+  expect(disarmedFx.count).toBe(1);
+  expect(disarmedFx.visible).toBe(true);
+  expect(holdFx.count).toBe(1);
+  expect(holdFx.visible).toBe(true);
+});

@@ -10,6 +10,11 @@ import { attackOf, createEffects, shotStyle, type Tower as EffectTower } from '.
 import { createMvpBanner } from './world/mvp-banner';
 import { pedalHead } from './world/pedal-models';
 import {
+  createTowerEffects,
+  TOWER_EFFECT_CATALOG,
+  type TowerEffectKind,
+} from './world/tower-effects';
+import {
   creepStatusTint,
   STATUS_COLORS,
   towerColor,
@@ -20,7 +25,7 @@ import {
 import { buildShatterGeometry, createShatterMaterial } from './world/shatter';
 import { cellKey, wallMesh, wallRaster, type Occupancy, type WallStyle } from './world/walls';
 
-type Category = 'fauna' | 'walls' | 'pedals' | 'gems' | 'combined';
+type Category = 'fauna' | 'walls' | 'pedals' | 'gems' | 'combined' | 'auras';
 type DummyMode = 'ground' | 'flying' | 'pack';
 
 const SECRET_TOWERS = [
@@ -42,6 +47,7 @@ interface AssetEntry {
   gemCode?: string;
   quality?: number;
   attackLabel?: string;
+  auraEffect?: TowerEffectKind;
   build: (variant?: number) => THREE.Object3D;
 }
 
@@ -269,6 +275,27 @@ function buildCatalog(
     });
   }
 
+  // 6. Tower Auras, Buffs & Debuffs Catalog (every effect a tower can inherit or suffer)
+  for (const spec of TOWER_EFFECT_CATALOG) {
+    entries.push({
+      id: `aura:${spec.kind}`,
+      label: spec.label,
+      sub: `${spec.category.toUpperCase()} · ${spec.source}`,
+      category: 'auras',
+      towerId: 'gemtd_d1111',
+      auraEffect: spec.kind,
+      attackLabel: spec.category,
+      build: () => {
+        const root = new THREE.Group();
+        const demo = towerModel('gemtd_d1111');
+        root.add(demo);
+        const fx = createTowerEffects(root);
+        fx.setEntries([{ x: 0, z: 0, height: towerMuzzleY(demo), effects: [spec.kind], phase: 0 }]);
+        return root;
+      },
+    });
+  }
+
   return entries;
 }
 
@@ -385,6 +412,7 @@ export function mountShowroom(data: GameData) {
     ['pedals', 'Pedals'],
     ['gems', 'Basic Gems'],
     ['combined', 'Combined Towers'],
+    ['auras', 'Tower Auras & Buffs'],
   ];
   for (const [key, label] of catList) {
     const b = document.createElement('button');
@@ -540,6 +568,7 @@ export function mountShowroom(data: GameData) {
   setupLights(vScene);
   const vCam = new THREE.OrthographicCamera();
   const vEffects = createEffects(vScene);
+  const vTowerEffects = createTowerEffects(vScene);
   const vMvpBanner = createMvpBanner();
   vMvpBanner.group.visible = false;
   vScene.add(vMvpBanner.group);
@@ -593,6 +622,7 @@ export function mountShowroom(data: GameData) {
   let vZoom = 1;
   let vImm = 0;
   let vCreepStatuses: CreepStatus[] = [];
+  let vTowerFx = new Set<TowerEffectKind>();
   let statusPipGroup: THREE.Group | null = null;
   let vQuality = 1;
   let vWire = false;
@@ -767,6 +797,7 @@ export function mountShowroom(data: GameData) {
       }
       const t0 = performance.now();
       if (vMvpBanner.group.visible) vMvpBanner.frame(attackClock, vReduced);
+      vTowerEffects.frame(dt, vReduced);
       vEffects.frame(dt, vReduced, vCam);
       drawViewer();
       const frameMs = performance.now() - t0;
@@ -882,7 +913,14 @@ export function mountShowroom(data: GameData) {
       statusPipGroup = null;
     }
     if (currentDisc) vScene.remove(currentDisc);
-    currentObj = entry.build(entry.isCreep ? vImm : entry.gemCode ? vQuality : 0);
+    currentObj = entry.auraEffect
+      ? towerModel('gemtd_d1111')
+      : entry.build(entry.isCreep ? vImm : entry.gemCode ? vQuality : 0);
+    if (entry.auraEffect && entry !== prevEntry) {
+      vTowerFx = new Set([entry.auraEffect]);
+    } else if (!entry.towerId) {
+      vTowerFx.clear();
+    }
     currentLimbs = entry.isCreep ? creepLimbs(currentObj) : [];
     currentAimer = entry.towerId ? createAimer(currentObj) : null;
     if (entry.isCreep && vCreepStatuses.length) {
@@ -970,14 +1008,35 @@ export function mountShowroom(data: GameData) {
         };
         immBar.append(b);
       }
-    } else if (entry.gemCode) {
-      for (let q = 1; q <= 6; q++) {
+    } else if (entry.gemCode || entry.towerId) {
+      if (entry.gemCode) {
+        for (let q = 1; q <= 6; q++) {
+          const b = document.createElement('button');
+          b.className = `sr-btn ${vQuality === q ? 'active' : ''}`;
+          b.textContent = `Q${q}`;
+          b.onclick = () => {
+            vQuality = q;
+            loadViewer(currentIdx);
+          };
+          immBar.append(b);
+        }
+      }
+      // Interactive multi-effect stacker: toggle any combination of tower buffs, auras & debuffs.
+      for (const spec of TOWER_EFFECT_CATALOG) {
         const b = document.createElement('button');
-        b.className = `sr-btn ${vQuality === q ? 'active' : ''}`;
-        b.textContent = `Q${q}`;
+        b.className = `sr-btn ${vTowerFx.has(spec.kind) ? 'active' : ''}`;
+        b.textContent = spec.label.split(' ')[0];
+        b.title = `${spec.label} (${spec.source}) — ${spec.description}`;
         b.onclick = () => {
-          vQuality = q;
-          loadViewer(currentIdx);
+          if (vTowerFx.has(spec.kind)) vTowerFx.delete(spec.kind);
+          else vTowerFx.add(spec.kind);
+          b.classList.toggle('active', vTowerFx.has(spec.kind));
+          const h = currentObj ? towerMuzzleY(currentObj) : 1.2;
+          vTowerEffects.setEntries(
+            vTowerFx.size ? [{ x: 0, z: 0, height: h, effects: [...vTowerFx], phase: 0 }] : [],
+          );
+          if (vTowerFx.size && !vAttackStage) setAttackStage(true);
+          drawViewer();
         };
         immBar.append(b);
       }
@@ -997,11 +1056,17 @@ export function mountShowroom(data: GameData) {
     }
     if (!isTower) {
       vMvpBanner.group.visible = false;
+      vTowerEffects.clear();
       if (vAttackStage) setAttackStage(false);
     } else {
       const mvpLevel = MVP_PREVIEW_LEVELS[vMvpIdx];
       vMvpBanner.group.visible = mvpLevel > 0;
       if (mvpLevel > 0) vMvpBanner.setLevel(mvpLevel);
+      const h = currentObj ? towerMuzzleY(currentObj) : 1.2;
+      vTowerEffects.setEntries(
+        vTowerFx.size ? [{ x: 0, z: 0, height: h, effects: [...vTowerFx], phase: 0 }] : [],
+      );
+      if (entry.auraEffect && !vAttackStage) setAttackStage(true);
       if (vAttackStage) {
         vEffects.clear();
         pendingDots = [];

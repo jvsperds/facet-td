@@ -15,6 +15,7 @@ import { mergeStatic, mergedCopy } from './merge';
 import { creepPartScale } from './clearance';
 import { createEffects } from './effects';
 import { createPedalEffects } from './pedals';
+import { createTowerEffects, towerEffectKinds, type TowerEffectEntry } from './tower-effects';
 import { createInstanceBatch, createTowerBatch } from './instances';
 import { createShatterPool } from './shatter';
 import { pedalHead } from './pedal-models';
@@ -397,6 +398,7 @@ export function createPieces(
     scene.add(creepBatch.group);
   };
   const effects = createEffects(scene);
+  const towerEffects = createTowerEffects(scene);
   const pedals = createPedalEffects(scene);
   let version = 0;
 
@@ -840,6 +842,22 @@ export function createPieces(
           ...game.gems.map((g) => toScene(g.cell)),
         ]);
       }
+      const towerFxEntries: TowerEffectEntry[] = [];
+      for (const g of game.gems) {
+        if (g.name.includes('shiban')) continue;
+        const kinds = towerEffectKinds(game.towerStatuses(g), g.name);
+        if (!kinds.length) continue;
+        const at = toScene(g.cell);
+        const h = (cells.get(key(g.cell))?.obj.userData.muzzleY as number | undefined) ?? 1.2;
+        towerFxEntries.push({
+          x: at.x,
+          z: at.z,
+          height: h,
+          effects: kinds,
+          phase: (g.id * 0.31) % 1,
+        });
+      }
+      towerEffects.setEntries(towerFxEntries);
       // Capture endpoints before removing dead creeps, so lethal shots still arrive and burst.
       const killed = new Set(game.events.filter((e) => e.type === 'kill').map((e) => e.id));
       for (const id of killed) {
@@ -1087,6 +1105,7 @@ export function createPieces(
         aimer.update(t?.obj.position.x, t?.obj.position.z, dt, reducedMotion);
       }
       effects.frame(dt, reducedMotion, camera);
+      towerEffects.frame(dt, reducedMotion);
       pedals.frame(dt, reducedMotion);
     },
   };
