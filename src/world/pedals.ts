@@ -18,15 +18,15 @@ export type PedalFamily =
 
 const HZ = 30;
 export const PEDAL_COLORS: Record<PedalFamily | 'press', string> = {
-  ensnare: '#3E6B2F',
-  gale: '#7BC043',
-  torrent: '#3A8DDE',
-  howl: '#F2C14E',
-  acid: '#9BD34B',
-  cask: '#C9A0FF',
-  terror: '#8E44AD',
-  decrepify: '#C8E6D8',
-  press: '#FFF4D0',
+  ensnare: '#58b86a',
+  gale: '#6ec47a',
+  torrent: '#52a8e8',
+  howl: '#eab954',
+  acid: '#8bc858',
+  cask: '#b88cf2',
+  terror: '#9c62c4',
+  decrepify: '#a8d4cc',
+  press: '#f4dfb0',
 };
 /** The biggest pool or ring drawn, in cells: global spells (radius 9999) stay on the board. */
 const MAX_RADIUS = 12;
@@ -60,13 +60,14 @@ export function createPedalEffects(scene: THREE.Scene) {
   const group = new THREE.Group();
   group.name = 'pedal-effects';
   scene.add(group);
-  const disc = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2);
-  const ring = new THREE.RingGeometry(0.88, 1, 48).rotateX(-Math.PI / 2);
-  const thin = new THREE.RingGeometry(0.95, 1, 48).rotateX(-Math.PI / 2);
-  const column = new THREE.CylinderGeometry(1, 1, 1, 20, 1, true).translate(0, 0.5, 0);
-  const orb = new THREE.IcosahedronGeometry(0.18, 1);
-  const cloud = new THREE.SphereGeometry(1, 14, 10).scale(1, 0.45, 1);
-  const chunk = new THREE.BoxGeometry(0.16, 0.12, 0.14);
+  // Faceted low-poly cave VFX primitives (octagonal rings, crystal spikes, faceted shards & clouds)
+  const disc = new THREE.CircleGeometry(1, 8).rotateX(-Math.PI / 2);
+  const ring = new THREE.RingGeometry(0.84, 1, 8).rotateX(-Math.PI / 2);
+  const thin = new THREE.RingGeometry(0.93, 1, 8).rotateX(-Math.PI / 2);
+  const column = new THREE.ConeGeometry(0.85, 1.15, 5, 1, true).translate(0, 0.575, 0);
+  const orb = new THREE.OctahedronGeometry(0.19, 0);
+  const cloud = new THREE.OctahedronGeometry(0.95, 0).scale(1, 0.48, 1);
+  const chunk = new THREE.OctahedronGeometry(0.11, 0);
   const zones: Zone[] = [];
 
   function add(

@@ -162,7 +162,7 @@ test('towers stand in turrets: joined like stones, one course taller, crenellate
   // Turret meshes top out one course above the wall's merlons.
   const mesh = wallMesh(r, { x: 11, y: 10 }, new THREE.MeshStandardMaterial())!;
   mesh.geometry.computeBoundingBox();
-  expect(mesh.geometry.boundingBox!.max.y).toBeCloseTo(TURRET_TOP + 0.09);
+  expect(mesh.geometry.boundingBox!.max.y).toBeCloseTo(TURRET_TOP + 0.17);
 });
 
 test('wall meshes are finite, outward-facing and only exist for stones', () => {
@@ -181,7 +181,7 @@ test('wall meshes are finite, outward-facing and only exist for stones', () => {
     mesh.geometry.computeBoundingBox();
     const box = mesh.geometry.boundingBox!;
     expect(box.min.y).toBeCloseTo(0);
-    expect(box.max.y).toBeCloseTo(0.38);
+    expect(box.max.y).toBeCloseTo(WALL_TOP + 0.17);
   }
   expect(wallMesh(r, { x: 7, y: 7 }, material)).toBeNull();
 });
@@ -209,10 +209,10 @@ test('outer top edges are chamfered a little and mitred at corners; interiors st
   expect(side[1] - 21.25).toBeCloseTo(-CHAMFER / Math.SQRT2);
   expect(filledAtPoint(band, ...side)).toBe(true);
 
-  // The mesh still tops out at 0.38 and its walkway corners sit inside the footprint.
+  // The mesh still tops out at WALL_TOP + 0.17 and its walkway corners sit inside the footprint.
   const mesh = wallMesh(r, { x: 10, y: 10 }, new THREE.MeshStandardMaterial())!;
   mesh.geometry.computeBoundingBox();
-  expect(mesh.geometry.boundingBox!.max.y).toBeCloseTo(0.38);
+  expect(mesh.geometry.boundingBox!.max.y).toBeCloseTo(WALL_TOP + 0.17);
 });
 
 test('an incremental raster update matches a full rasterisation, owners included', () => {

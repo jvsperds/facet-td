@@ -13,16 +13,16 @@ import { azimuth, elevation, frame, toCell, toScene, type Rect, type ViewState }
 // Draws the board and owns the orthographic camera. Reads sim state, never changes it.
 
 const PALETTE = {
-  // Deep cave rock beyond the voxel chamber.
-  backdrop: '#2B2F34',
-  cellA: '#4F5253',
-  cellB: '#494D4E',
-  noBuild: '#414547',
-  waypoint: '#61605B',
-  slab: '#363A3D',
-  selected: '#3C454C',
-  selectedEdge: '#F4F3EF',
-  focus: '#164FAD',
+  // Deep cool-slate cavern beyond the chamber so chunky walls and gems pop.
+  backdrop: '#1A1F28',
+  cellA: '#3B4350',
+  cellB: '#343C48',
+  noBuild: '#2B313C',
+  waypoint: '#505866',
+  slab: '#222732',
+  selected: '#3C4A5C',
+  selectedEdge: '#F5E4B8',
+  focus: '#4F9EFF',
 };
 /** Critically damped spring angular frequencies (rad/s) for smooth, interruptible camera motion. */
 const VIEW_SPRING_OMEGA = 8;
@@ -142,8 +142,24 @@ export function createWorld(board: Board, game: Game) {
   scene.background = new THREE.Color(PALETTE.backdrop);
   const camera = new THREE.OrthographicCamera();
 
-  scene.add(new THREE.HemisphereLight('#f6f3e9', '#56616a', 1.6));
-  const sun = new THREE.DirectionalLight('#fff1da', 1.8);
+  const hemi = new THREE.HemisphereLight('#f6f3e9', '#4a5568', 1.65);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight('#fff1da', 1.85);
+  const sunHealthy = new THREE.Color('#fff1da');
+  const sunCritical = new THREE.Color('#e0b8be');
+  const bgHealthy = new THREE.Color(PALETTE.backdrop);
+  const bgCritical = new THREE.Color('#191118');
+  const applyMood = (hpRatio: number) => {
+    const t = Math.max(0, Math.min(1, hpRatio));
+    hemi.intensity = 0.95 + 0.7 * t;
+    sun.intensity = 1.15 + 0.7 * t;
+    sun.color.copy(sunCritical).lerp(sunHealthy, t);
+    (scene.background as THREE.Color).copy(bgCritical).lerp(bgHealthy, t);
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.mood = t <= 0.25 ? 'critical' : t <= 0.6 ? 'warning' : 'healthy';
+    }
+  };
+  applyMood(game.castleHp / CASTLE_MAX_HP);
   sun.position.set(-12, 30, 18);
   sun.castShadow = true;
   Object.assign(sun.shadow.camera, { left: -27, right: 27, top: 27, bottom: -27, far: 80 });
@@ -581,6 +597,10 @@ export function createWorld(board: Board, game: Game) {
   const smooth = (key: keyof typeof perf, since: number) =>
     (perf[key] += (performance.now() - since - perf[key]) * 0.1);
   renderer.setAnimationLoop((now) => {
+    if (typeof document !== 'undefined' && document.hidden) {
+      lastFrame = now;
+      return;
+    }
     let t = performance.now();
     place(now);
     smooth('place', t);
@@ -647,7 +667,9 @@ export function createWorld(board: Board, game: Game) {
     afterStep() {
       pieces.afterStep();
       const leaked = game.events.reduce((sum, e) => sum + (e.type === 'leak' ? e.damage : 0), 0);
-      cave.castle(game.castleHp / CASTLE_MAX_HP, leaked);
+      const hpRatio = game.castleHp / CASTLE_MAX_HP;
+      cave.castle(hpRatio, leaked);
+      applyMood(hpRatio);
       // Castle hits shake the view; trauma adds up so a boss leak punches harder than a runt.
       if (leaked) trauma = Math.min(1, trauma + 0.3 + leaked * 0.04);
       if (routes.visible) syncRoute();

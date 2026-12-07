@@ -26,12 +26,12 @@ const N = 68; // voxels from the centre to the terrain's edge (34 cells)
 const LANE_HALF = 1.8; // half-width of the clear approach lanes
 const MOUTH_SCALE = 0.6;
 const FORT_SCALE = 0.65;
-const ROCK = ['#6e7378', '#757a7f', '#686d72', '#7c8186', '#63686d'];
-const FLOOR_TONES = ['#5b6065', '#565b60', '#60656a'];
+const ROCK = ['#4c5464', '#545d6e', '#454d5c', '#5b6476', '#3f4756'];
+const FLOOR_TONES = ['#363d4a', '#313744', '#3b4352'];
 /** Depth of the cave floor below the board's raised platform, in cells. */
 const DROP = 5;
 /** Scene backdrop (world.ts) in sRGB: the cave fades into it. */
-const BACKDROP = [43 / 255, 47 / 255, 52 / 255];
+const BACKDROP = [26 / 255, 31 / 255, 40 / 255];
 const AMBER = new THREE.Color('#ffb04a');
 const ICE = new THREE.Color('#5aa6ff');
 

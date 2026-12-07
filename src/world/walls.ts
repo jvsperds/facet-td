@@ -16,6 +16,7 @@ import { BOARD_SIZE, type Cell } from '../sim/board';
 
 export type Occupant = 'stone' | 'tower';
 export type Occupancy = Map<number, Occupant>;
+export type WallStyle = 'classic' | 'bastion' | 'chunky';
 
 const SUB = 4; // lattice steps per cell
 const STEP = 1 / SUB;
@@ -27,29 +28,29 @@ const ORIGIN = 0.5; // board x of lattice column 0 (west edge of cell 1)
  * straight walls read as the same wall. (The narrower 0.71-wide band looked thin beside them.)
  */
 export const HALF_BAND = 0.75 / Math.SQRT2;
-export const WALL_TOP = 0.29;
+export const WALL_TOP = 0.39;
 /** A tower cell is a turret in the wall, one course taller; the tower's shaft rises from it. */
-export const TURRET_TOP = 0.39;
-const MERLON = { height: 0.09, depth: 0.08, axis: 0.14, diagonal: 0.18 };
-/** Chamfer on every outer top edge, in cells: just enough to catch the light. */
-export const CHAMFER = 0.025;
-const MERLON_CHAMFER = 0.012;
-/** Course heights of a face up to `top`: footing, brick courses, coping, then the chamfer. */
+export const TURRET_TOP = 0.51;
+export const DEFAULT_WALL_STYLE: WallStyle = 'chunky';
+const MERLON = { height: 0.12, depth: 0.11, axis: 0.18, diagonal: 0.22 };
+/** Bold chamfer on every outer top edge, in cells: reads as chunky stylized stone bevels. */
+export const CHAMFER = 0.055;
+const MERLON_CHAMFER = 0.025;
+/** Bold 2-course carved stone profile: dark footing, chunky stone block, bright coping, wide bevel. */
 const coursesTo = (top: number) => [
   0,
-  0.03,
-  0.115,
-  0.2,
-  ...(top > WALL_TOP ? [0.285] : []),
-  top - CHAMFER - 0.02,
+  0.07,
+  top > WALL_TOP ? 0.28 : 0.22,
+  ...(top > WALL_TOP ? [0.38] : []),
+  top - CHAMFER - 0.03,
   top - CHAMFER,
 ];
 const TONES = {
-  footing: '#55595B',
-  bricks: ['#6E7272', '#686C6C', '#737676', '#636767'],
-  coping: '#7E8282',
-  walk: ['#5F6466', '#5B6062', '#63686A'],
-  merlon: ['#717473', '#767978', '#6C706F'],
+  footing: '#373d49',
+  bricks: ['#5c6576', '#656e80', '#545d6d', '#6e788a'],
+  coping: '#8b96aa',
+  walk: ['#6e788a', '#677082', '#757f92'],
+  merlon: ['#8691a5', '#919cb0', '#7c879b'],
 };
 
 export const cellKey = (c: Cell) => c.y * 64 + c.x;
@@ -422,11 +423,35 @@ export function wallParts(r: WallRaster, cell: Cell): WallParts {
 }
 
 /** Wall mesh for one stone cell, in scene units relative to the cell centre; null if it has none. */
-export function wallMesh(r: WallRaster, cell: Cell, material: THREE.Material) {
+export function wallMesh(
+  r: WallRaster,
+  cell: Cell,
+  material: THREE.Material,
+  style: WallStyle = DEFAULT_WALL_STYLE,
+) {
   const parts = wallParts(r, cell);
   if (!parts.walk.length) return null;
   const pos: number[] = [];
   const col: number[] = [];
+  const topLift = style === 'bastion' ? 0.02 : 0;
+  const palette =
+    style === 'bastion'
+      ? {
+          footing: '#2a303c',
+          bricks: ['#4f5a6e', '#586479', '#485265', '#606d84'],
+          coping: '#93a2ba',
+          walk: ['#6c788e', '#647085', '#748198'],
+          merlon: ['#8691a5', '#919cb0', '#7c879b'],
+        }
+      : style === 'chunky'
+        ? {
+            footing: '#3a3d46',
+            bricks: ['#6b717f', '#757b8a', '#616775', '#7e8494'],
+            coping: '#a0a7b6',
+            walk: ['#787e8d', '#707685', '#808696'],
+            merlon: ['#9ca4b4', '#a7afbf', '#9098a8'],
+          }
+        : TONES;
   // Board (x, y, height) -> scene offset from the cell centre: X east, Y up, Z south.
   const P = (x: number, y: number, h: number) => new THREE.Vector3(x - cell.x, h, -(y - cell.y));
   /** Point every face away from `centre` (or along `up`), so winding never depends on edge order. */
@@ -465,16 +490,18 @@ export function wallMesh(r: WallRaster, cell: Cell, material: THREE.Material) {
   };
 
   // Walkway: one flagstone tone per lattice square.
-  for (const { i, j, points, top } of parts.walk) {
-    pick(TONES.walk, hash(i, j, 7));
+  for (const { i, j, points, top: rawTop } of parts.walk) {
+    const top = rawTop + topLift;
+    pick(palette.walk, hash(i, j, 7));
     const [a, b, c] = points.map(([x, y]) => P(...insetAt(r, x, y), top));
     tri(a, b, c, 0, 1, 0);
   }
 
-  // Outer faces: footing, three brick courses in running bond, coping.
+  // Outer faces: footing, bold stone courses, coping.
   const brickTone = (s: number, course: number, line: number) =>
-    pick(TONES.bricks, hash(Math.floor((s - (course % 2) * 0.125) / 0.25), course, line));
-  for (const { from, to, nx, ny, top } of parts.faces) {
+    pick(palette.bricks, hash(Math.floor((s - (course % 2) * 0.125) / 0.25), course, line));
+  for (const { from, to, nx, ny, top: rawTop } of parts.faces) {
+    const top = rawTop + topLift;
     const courses = coursesTo(top);
     const horizontalish = Math.abs(to[0] - from[0]) >= Math.abs(to[1] - from[1]);
     const along = (p: Point) => (horizontalish ? p[0] : p[1]);
@@ -494,71 +521,133 @@ export function wallMesh(r: WallRaster, cell: Cell, material: THREE.Material) {
     for (const [p, q] of pieces)
       for (let level = 0; level < courses.length - 1; level++) {
         const s = (along(p) + along(q)) / 2;
-        if (level === 0) tone(TONES.footing);
-        else if (level === courses.length - 2) tone(TONES.coping);
+        if (level === 0) tone(palette.footing);
+        else if (level === courses.length - 2) tone(palette.coping);
         else brickTone(s, level - 1, line);
         const [h0, h1] = [courses[level], courses[level + 1]];
-        quad(P(p[0], p[1], h0), P(q[0], q[1], h0), P(q[0], q[1], h1), P(p[0], p[1], h1));
+        // Bastion flares its dark basalt footing slightly outward for a carved-rock base.
+        const flare0 = style === 'bastion' && level === 0 ? 0.04 : 0;
+        quad(
+          P(p[0] + nx * flare0, p[1] + ny * flare0, h0),
+          P(q[0] + nx * flare0, q[1] + ny * flare0, h0),
+          P(q[0], q[1], h1),
+          P(p[0], p[1], h1),
+        );
       }
     // Chamfer: from the top of the coping up and in to the walkway's inset edge.
     const [fi, ti] = [insetAt(r, ...from), insetAt(r, ...to)];
     const h = top - CHAMFER;
-    tone(TONES.coping);
+    tone(palette.coping);
     quad(P(from[0], from[1], h), P(to[0], to[1], h), P(ti[0], ti[1], top), P(fi[0], fi[1], top));
   }
 
   // Turret steps: brick faces from the wall walk up to a turret's top, on the walk's inset line.
-  for (const { from, to, nx, ny, low, high } of parts.steps) {
+  for (const { from, to, nx, ny, low: rawLow, high: rawHigh } of parts.steps) {
+    const [low, high] = [rawLow + topLift, rawHigh + topLift];
     const [fi, ti] = [insetAt(r, ...from), insetAt(r, ...to)];
     const mid: Point = [(fi[0] + ti[0]) / 2, (fi[1] + ti[1]) / 2];
     centre = P(mid[0] - nx, mid[1] - ny, (low + high) / 2);
     brickTone(Math.abs(nx) > Math.abs(ny) ? mid[1] : mid[0], 3, Math.round(mid[0] * 8));
     const h = high - CHAMFER;
     quad(P(fi[0], fi[1], low), P(ti[0], ti[1], low), P(ti[0], ti[1], h), P(fi[0], fi[1], h));
-    tone(TONES.coping);
+    tone(palette.coping);
     quad(P(fi[0], fi[1], h), P(ti[0], ti[1], h), P(ti[0], ti[1], high), P(fi[0], fi[1], high));
   }
 
-  // Merlons: boxes standing on the walkway just behind the chamfer, their own tops chamfered.
-  for (const m of parts.merlons) {
-    const l = Math.hypot(m.dx, m.dy);
-    const [tx, ty] = [(m.dx / l) * (m.length / 2), (m.dy / l) * (m.length / 2)];
-    const [ix, iy] = [-m.nx * MERLON.depth, -m.ny * MERLON.depth];
-    const [ox, oy] = [m.x - m.nx * CHAMFER, m.y - m.ny * CHAMFER];
-    const ring: Point[] = [
-      [ox - tx, oy - ty],
-      [ox + tx, oy + ty],
-      [ox + tx + ix, oy + ty + iy],
-      [ox - tx + ix, oy - ty + iy],
-    ];
-    const [cx, cy] = [ox + ix / 2, oy + iy / 2];
-    // Each top corner steps in by the chamfer along both of the box's own axes.
-    const [ux, uy] = [m.dx / l, m.dy / l];
-    const [vx, vy] = [-m.nx, -m.ny];
-    const c = MERLON_CHAMFER;
-    const steps: Point[] = [
-      [c, c],
-      [-c, c],
-      [-c, -c],
-      [c, -c],
-    ];
-    const inner = ring.map(([x, y], n): Point => [
-      x + ux * steps[n][0] + vx * steps[n][1],
-      y + uy * steps[n][0] + vy * steps[n][1],
-    ]);
-    const [h0, h1] = [m.top, m.top + MERLON.height];
-    const h = h1 - MERLON_CHAMFER;
-    pick(TONES.merlon, hash(Math.round(m.x * 8), Math.round(m.y * 8), 3));
-    centre = P(cx, cy, (h0 + h1) / 2);
-    for (let n = 0; n < 4; n++) {
-      const [a, b] = [ring[n], ring[(n + 1) % 4]];
-      const [ai, bi] = [inner[n], inner[(n + 1) % 4]];
-      quad(P(a[0], a[1], h0), P(b[0], b[1], h0), P(b[0], b[1], h), P(a[0], a[1], h));
-      quad(P(a[0], a[1], h), P(b[0], b[1], h), P(bi[0], bi[1], h1), P(ai[0], ai[1], h1));
+  // Cavern Bastion: sculpted faceted crystal clusters embedded into the stone instead of merlons.
+  if (style === 'bastion' && r.occ.get(cellKey(cell)) !== 'tower') {
+    const h = hash(cell.x, cell.y, 19);
+    const baseH = WALL_TOP + topLift;
+    // Raised octagonal stone crown + warm amber mineral crystal spike on alternating cells
+    const crownR = 0.22;
+    const crownH = 0.06;
+    const ringC: Point[] = [];
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2 + Math.PI / 6;
+      ringC.push([cell.x + Math.cos(a) * crownR, cell.y + Math.sin(a) * crownR]);
     }
-    const top = inner.map(([x, y]) => P(x, y, h1));
-    tri(top[0], top[1], top[2], 0, 1, 0);
-    tri(top[0], top[2], top[3], 0, 1, 0);
+    const innerC: Point[] = ringC.map(([x, y]) => [
+      cell.x + (x - cell.x) * 0.72,
+      cell.y + (y - cell.y) * 0.72,
+    ]);
+    centre = P(cell.x, cell.y, baseH + crownH / 2);
+    tone(palette.coping);
+    for (let k = 0; k < 6; k++) {
+      const [a, b] = [ringC[k], ringC[(k + 1) % 6]];
+      const [ai, bi] = [innerC[k], innerC[(k + 1) % 6]];
+      quad(P(a[0], a[1], baseH), P(b[0], b[1], baseH), P(bi[0], bi[1], baseH + crownH), P(ai[0], ai[1], baseH + crownH));
+    }
+    const cTop = innerC.map(([x, y]) => P(x, y, baseH + crownH));
+    for (let k = 1; k < 5; k++) tri(cTop[0], cTop[k], cTop[k + 1], 0, 1, 0);
+
+    // Embedded amber crystal shard (4-sided pyramid) on every other bastion stone
+    if (h % 2 === 0) {
+      const ox = cell.x + ((h & 4 ? 1 : -1) * 0.08);
+      const oy = cell.y + ((h & 8 ? 1 : -1) * 0.08);
+      const sr = 0.075;
+      const sh = 0.16 + (h % 3) * 0.03;
+      const tip = P(ox + 0.02, oy - 0.02, baseH + crownH + sh);
+      const sPts = [
+        P(ox - sr, oy, baseH + crownH),
+        P(ox, oy - sr, baseH + crownH),
+        P(ox + sr, oy, baseH + crownH),
+        P(ox, oy + sr, baseH + crownH),
+      ];
+      centre = P(ox, oy, baseH + crownH + sh * 0.3);
+      for (let k = 0; k < 4; k++) {
+        tone(k % 2 === 0 ? '#f0be58' : '#d49836');
+        tri(sPts[k], sPts[(k + 1) % 4], tip, sPts[k].x - centre.x, 0.4, sPts[k].z - centre.z);
+      }
+    }
+  }
+
+  // Merlons: omitted on Cavern Bastion; half as many & chunky on Chunky Castle; full on Classic.
+  if (style !== 'bastion') {
+    const mHeight = style === 'chunky' ? 0.17 : MERLON.height;
+    const mDepth = style === 'chunky' ? 0.13 : MERLON.depth;
+    const mScale = style === 'chunky' ? 1.55 : 1;
+    const mChamfer = style === 'chunky' ? 0.032 : MERLON_CHAMFER;
+    for (const m of parts.merlons) {
+      if (style === 'chunky' && (Math.round(m.x * 4) + Math.round(m.y * 4)) % 2 !== 0) continue;
+      const l = Math.hypot(m.dx, m.dy);
+      const halfLen = (m.length * mScale) / 2;
+      const [tx, ty] = [(m.dx / l) * halfLen, (m.dy / l) * halfLen];
+      const [ix, iy] = [-m.nx * mDepth, -m.ny * mDepth];
+      const [ox, oy] = [m.x - m.nx * CHAMFER, m.y - m.ny * CHAMFER];
+      const ring: Point[] = [
+        [ox - tx, oy - ty],
+        [ox + tx, oy + ty],
+        [ox + tx + ix, oy + ty + iy],
+        [ox - tx + ix, oy - ty + iy],
+      ];
+      const [cx, cy] = [ox + ix / 2, oy + iy / 2];
+      const [ux, uy] = [m.dx / l, m.dy / l];
+      const [vx, vy] = [-m.nx, -m.ny];
+      const c = mChamfer;
+      const steps: Point[] = [
+        [c, c],
+        [-c, c],
+        [-c, -c],
+        [c, -c],
+      ];
+      const inner = ring.map(([x, y], n): Point => [
+        x + ux * steps[n][0] + vx * steps[n][1],
+        y + uy * steps[n][0] + vy * steps[n][1],
+      ]);
+      const [h0, h1] = [m.top + topLift, m.top + topLift + mHeight];
+      const h = h1 - mChamfer;
+      pick(palette.merlon, hash(Math.round(m.x * 8), Math.round(m.y * 8), 3));
+      centre = P(cx, cy, (h0 + h1) / 2);
+      for (let n = 0; n < 4; n++) {
+        const [a, b] = [ring[n], ring[(n + 1) % 4]];
+        const [ai, bi] = [inner[n], inner[(n + 1) % 4]];
+        quad(P(a[0], a[1], h0), P(b[0], b[1], h0), P(b[0], b[1], h), P(a[0], a[1], h));
+        quad(P(a[0], a[1], h), P(b[0], b[1], h), P(bi[0], bi[1], h1), P(ai[0], ai[1], h1));
+      }
+      const top = inner.map(([x, y]) => P(x, y, h1));
+      tri(top[0], top[1], top[2], 0, 1, 0);
+      tri(top[0], top[2], top[3], 0, 1, 0);
+    }
   }
 
   const geometry = new THREE.BufferGeometry();

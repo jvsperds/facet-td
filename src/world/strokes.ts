@@ -22,7 +22,8 @@ varying vec4 vColor;
 varying vec2 vSt;
 void main() {
   float k = clamp(1.0 - length(vSt), 0.0, 1.0);
-  gl_FragColor = vec4(vColor.rgb, vColor.a * k * (2.0 - k));
+  float glow = k * k * (2.0 - k);
+  gl_FragColor = vec4(vColor.rgb, vColor.a * glow);
   #include <colorspace_fragment>
 }`;
 
@@ -48,7 +49,7 @@ export function createStrokes(scene: THREE.Scene) {
       fragmentShader,
       transparent: true,
       depthWrite: false,
-      blending: THREE.NormalBlending,
+      blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     }),
   );

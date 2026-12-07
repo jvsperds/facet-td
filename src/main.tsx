@@ -30,9 +30,18 @@ import './style.css';
 import './hud/slate.css';
 import './hud/skin-a.css';
 import './hud/desktop.css';
+import './hud/cavern-theme.css';
 
 const mode: Mode = 'classic';
 const params = new URLSearchParams(location.search);
+if (params.has('showroom')) {
+  const data = loadData(mode);
+  void import('./showroom').then(({ mountShowroom }) => mountShowroom(data));
+} else {
+  startGame(params);
+}
+
+function startGame(params: URLSearchParams) {
 const preview = params.get('preview') === 'all';
 // A bare launch (or `?title`) shows the title screen over an idle board.
 const title = !preview && (params.has('title') || !(params.has('seed') || params.has('resume')));
@@ -337,3 +346,4 @@ if (preview) setupPreview(sim, towerNames);
 
 // Test hook for the Playwright smoke test (dev server only).
 if (import.meta.env.DEV) Object.assign(window, { facet: { world, board, sim } });
+}

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { animateCreep, creepLimbs, creepModel } from '../src/world/creep-model';
@@ -53,5 +55,27 @@ test('each cave creature builds, fits the ground lane and has moving parts', () 
       const size = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
       expect(size.z).toBeLessThanOrEqual(0.36 * 0.7 * 1.04 + 1e-6);
     }
+    let triangles = 0;
+    model.traverse((part) => {
+      if (!(part instanceof THREE.Mesh)) return;
+      expect(part.castShadow).toBe(false);
+      const g = part.geometry;
+      triangles += g.index ? g.index.count / 3 : g.attributes.position.count / 3;
+    });
+    expect(triangles, kind).toBeLessThanOrEqual(320);
+  }
+});
+
+test('HUD stylesheets avoid backdrop-filter blurs over the WebGL canvas', () => {
+  const cssFiles = [
+    'src/style.css',
+    'src/hud/slate.css',
+    'src/hud/skin-a.css',
+    'src/hud/desktop.css',
+    'src/hud/cavern-theme.css',
+  ];
+  for (const file of cssFiles) {
+    const text = fs.readFileSync(path.resolve(file), 'utf8');
+    expect(text, file).not.toMatch(/backdrop-filter\s*:/i);
   }
 });

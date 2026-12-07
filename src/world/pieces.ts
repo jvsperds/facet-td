@@ -15,7 +15,8 @@ import { mergeStatic, mergedCopy } from './merge';
 import { creepPartScale } from './clearance';
 import { createEffects } from './effects';
 import { createPedalEffects } from './pedals';
-import { createInstanceBatch } from './instances';
+import { createInstanceBatch, createTowerBatch } from './instances';
+import { createShatterPool } from './shatter';
 import { pedalHead } from './pedal-models';
 import { secretTowerHead } from './secret-towers';
 import {
@@ -120,7 +121,7 @@ function extraTower(name: string, options: Parameters<typeof createStone>[0]) {
     core.position.y = 0.5;
     head.add(core);
   }
-  if (name.endsWith('_yin') || name.endsWith('_jin')) {
+  if (!tablet && (name.endsWith('_yin') || name.endsWith('_jin'))) {
     const rim = new THREE.Mesh(
       new THREE.TorusGeometry(0.29, 0.025, 4, name.endsWith('_jin') ? 12 : 8),
       new THREE.MeshStandardMaterial({ color: name.endsWith('_jin') ? '#e8c86a' : '#d5e3eb' }),
@@ -194,6 +195,7 @@ export function placedTower(name: string, floor: boolean) {
     else seatTower(model);
     // One mesh per material, the turning head kept apart: a tower draws in a few calls.
     const moving = createAimer(model).moving;
+    for (const node of moving) node.userData.dynamic = true;
     mergeStatic(model, moving);
     entry = { model, paths: moving.map((node) => pathTo(model, node)) };
     towerTemplates.set(id, entry);
@@ -300,25 +302,36 @@ export function createPieces(
   const walls = new Map<number, Piece>();
   const creeps = new Map<number, CreepView>();
   const attackers: { obj: THREE.Object3D; from: THREE.Vector3; age: number }[] = [];
-  const dying: { x: number; z: number; height: number; id: number; age: number }[] = [];
+  const dying: {
+    x: number;
+    z: number;
+    height: number;
+    id: number;
+    age: number;
+    bodyColor: THREE.Color;
+    gemColor: THREE.Color;
+  }[] = [];
   const deathVoxels = new THREE.InstancedMesh(
     new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshStandardMaterial({ color: '#c9bfb1', roughness: 1, flatShading: true }),
+    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85, flatShading: true }),
     32 * 12,
   );
   deathVoxels.name = 'creep-death';
   deathVoxels.count = 0;
   deathVoxels.frustumCulled = false;
   deathVoxels.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const deathColor = new THREE.Color('#c9bfb1');
+  deathVoxels.setColorAt(0, deathColor);
   scene.add(deathVoxels);
   const deathPose = new THREE.Object3D();
+  const shatters = createShatterPool(scene);
   let creepClock = 0;
-  let towerBatch = createInstanceBatch([]);
+  let towerBatch = createTowerBatch([]);
   let creepBatch = createInstanceBatch([]);
   scene.add(towerBatch.group, creepBatch.group);
   const rebuildTowers = () => {
     towerBatch.dispose();
-    towerBatch = createInstanceBatch([...cells.values()].map((piece) => piece.obj));
+    towerBatch = createTowerBatch([...cells.values()].map((piece) => piece.obj));
     scene.add(towerBatch.group);
   };
   const rebuildCreeps = () => {
@@ -701,7 +714,31 @@ export function createPieces(
         if (!creep) continue;
         if (dying.length >= 32) dying.shift();
         const at = toScene(creep.cur);
-        dying.push({ ...at, height: creep.height, id, age: 0 });
+        // Sample the killed creep's actual body hide and crystal colors for dynamic death cubes.
+        const bodyColor = new THREE.Color('#9c7f62');
+        const gemColor = new THREE.Color('#cf9ae9');
+        let gotBody = false;
+        let gotGem = false;
+        creep.obj.traverse((o) => {
+          if (!(o instanceof THREE.Mesh) || Array.isArray(o.material)) return;
+          const m = o.material as THREE.MeshStandardMaterial;
+          if (!m.color || (m.transparent && m.opacity < 0.5)) return;
+          if (!gotBody) {
+            bodyColor.copy(m.color);
+            gotBody = true;
+          } else if (!gotGem && m.emissive && (m.emissive.r > 0 || m.emissive.g > 0 || m.emissive.b > 0)) {
+            gemColor.copy(m.color);
+            gotGem = true;
+          }
+        });
+        if (!gotGem) gemColor.copy(bodyColor).offsetHSL(0, 0.1, 0.15);
+        dying.push({ ...at, height: creep.height, id, age: 0, bodyColor, gemColor });
+        shatters.spawn(
+          `${creep.obj.userData.kind ?? 'creep'}:${creep.fly ? 1 : 0}:${creep.skin}:${creep.height.toFixed(2)}`,
+          creep.obj,
+          at,
+          creep.obj.rotation.y,
+        );
       }
       for (const e of game.events)
         if (e.type === 'leak' && castleGate) {
@@ -785,11 +822,18 @@ export function createPieces(
           deathPose.rotation.set(t * (k % 2 ? 2 : -2), angle, t * ((k % 3) - 1));
           deathPose.scale.setScalar(size);
           deathPose.updateMatrix();
-          deathVoxels.setMatrixAt(voxelCount++, deathPose.matrix);
+          deathVoxels.setMatrixAt(voxelCount, deathPose.matrix);
+          // 1 in 3 cubes flashes the creep's crystal color; the rest match its species/immunity hide.
+          deathColor.copy(k % 3 === 0 ? death.gemColor : death.bodyColor);
+          if (k % 2 === 1) deathColor.multiplyScalar(0.86);
+          deathVoxels.setColorAt(voxelCount, deathColor);
+          voxelCount++;
         }
       }
       deathVoxels.count = voxelCount;
       deathVoxels.instanceMatrix.needsUpdate = true;
+      if (deathVoxels.instanceColor) deathVoxels.instanceColor.needsUpdate = true;
+      shatters.frame(dt, reducedMotion);
       syncApproach(alpha, reducedMotion);
       for (let i = attackers.length - 1; i >= 0; i--) {
         const attacker = attackers[i];

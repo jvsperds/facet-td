@@ -1,0 +1,257 @@
+/*
+ * Crystal Cavern Theme & HUD Polish.
+ * Loaded last after style.css, slate.css, skin-a.css and desktop.css.
+ * Unifies the UI with the 3D cavern: carved obsidian-slate surfaces, subtle mineral bevels,
+ * warm crystal-gold primary actions, dynamic Castle HP mood sync, and targeted layout fixes.
+ */
+
+:root {
+  --ink: #f4f1ea;
+  --ink-2: #b9c5d8;
+  --ink-3: #8f9eb5;
+  --amber: #eab954;
+  --amber-1: #f5d27b;
+  --amber-2: #c99636;
+  --on-amber: #19140b;
+  --focus: #f4d37e;
+  --cavern-surface: linear-gradient(168deg, rgba(31, 37, 49, 0.94), rgba(20, 24, 33, 0.97));
+  --cavern-bar: rgba(21, 25, 34, 0.92);
+  --cavern-rim: rgba(154, 174, 206, 0.2);
+  --cavern-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --cavern-shadow: 0 10px 28px rgba(0, 0, 0, 0.44);
+}
+
+/* Dynamic Castle HP Mood Sync (set on <html> by world.ts) */
+html[data-mood='warning'] body::after,
+html[data-mood='critical'] body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  transition: box-shadow 350ms ease;
+}
+html[data-mood='warning'] body::after {
+  box-shadow: inset 0 0 90px rgba(14, 12, 24, 0.55);
+}
+html[data-mood='critical'] body::after {
+  box-shadow:
+    inset 0 0 110px rgba(150, 22, 32, 0.42),
+    inset 0 0 32px rgba(210, 44, 54, 0.28);
+}
+
+/* Carved Obsidian Surfaces */
+.panel,
+.card,
+.draft,
+.round-clock,
+.stats-panel,
+.meter-panel.dps,
+dialog.panel {
+  background: var(--cavern-surface);
+  border: 1px solid var(--cavern-rim);
+  box-shadow: var(--cavern-highlight), var(--cavern-shadow);
+}
+
+/* Desktop frame zones: carved obsidian without expensive WebGL backdrop-filter blurs */
+@media (min-width: 1101px) and (min-height: 641px) {
+  .desk-bar {
+    background: var(--cavern-bar);
+    border-bottom: 1px solid var(--cavern-rim);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+  }
+  .card-dock {
+    background: rgba(20, 24, 33, 0.94);
+    border-left: 1px solid var(--cavern-rim);
+  }
+  .hero-hud {
+    background: var(--cavern-bar);
+    border-top: 1px solid var(--cavern-rim);
+  }
+
+  /* Fix top-bar Castle / Gold vertical alignment (was jammed at y=0) */
+  .stats-panel {
+    display: flex;
+    align-items: center;
+    height: var(--desk-top);
+    padding: 0 14px;
+    background: none;
+    border: none;
+    box-shadow: none;
+  }
+  .stats-panel > div,
+  .stats-panel .stats-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin: 0;
+    padding: 6px 12px;
+    border-radius: 8px;
+    background: rgba(14, 18, 26, 0.58);
+    border: 1px solid rgba(154, 174, 206, 0.14);
+  }
+  .round-clock {
+    background: none;
+    border: none;
+    box-shadow: none;
+  }
+}
+
+/* Tactile Carved Buttons & Warm Crystal-Gold Primary Actions */
+button,
+.cmd,
+.slot {
+  background: linear-gradient(180deg, #313949, #242b38);
+  border: 1px solid rgba(154, 174, 206, 0.22);
+  color: var(--ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    transform 100ms ease,
+    box-shadow 140ms ease;
+}
+button:hover:not(:disabled),
+.cmd:hover:not(:disabled),
+.slot:hover:not(:disabled) {
+  background: linear-gradient(180deg, #3c4659, #2c3444);
+  border-color: rgba(234, 185, 84, 0.5);
+}
+button.primary,
+button[aria-pressed='true'],
+.cmd.primary {
+  background: linear-gradient(180deg, #f2cc72, #cf9c38);
+  border-color: #f8de96;
+  color: var(--on-amber);
+  font-weight: 700;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    0 2px 10px rgba(234, 185, 84, 0.22);
+}
+button.primary:hover:not(:disabled),
+button[aria-pressed='true']:hover:not(:disabled),
+.cmd.primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #f8d887, #dca942);
+  border-color: #ffebb0;
+}
+
+/* Draft slots: subtle gold highlight when selected or ready to combine */
+.slot[aria-pressed='true'] {
+  background: linear-gradient(180deg, #3c475a, #28303f);
+  color: var(--ink);
+  border-color: var(--amber);
+  outline: 2px solid rgba(234, 185, 84, 0.65);
+  box-shadow: 0 0 14px rgba(234, 185, 84, 0.24);
+}
+.cmd.glow,
+.slot.glow {
+  border-color: var(--amber);
+  box-shadow: 0 0 14px rgba(234, 185, 84, 0.32);
+}
+
+/* Tool buttons (floating board tools + menu) */
+.tool,
+.tools .menu-button {
+  background: linear-gradient(180deg, rgba(44, 52, 66, 0.94), rgba(27, 32, 43, 0.96));
+  border: 1px solid rgba(154, 174, 206, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 4px 14px rgba(0, 0, 0, 0.36);
+}
+.tool:hover:not(:disabled),
+.tools .menu-button:hover:not(:disabled) {
+  border-color: rgba(234, 185, 84, 0.6);
+}
+
+/* Wave info chip & instruction banner */
+.wave-info {
+  background: linear-gradient(180deg, #2d3545, #202633);
+  border: 1px solid rgba(154, 174, 206, 0.22);
+  border-radius: 9px;
+}
+.notice,
+.round-status {
+  background: rgba(20, 24, 34, 0.92);
+  border: 1px solid rgba(234, 185, 84, 0.32);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
+}
+
+/* Inspector card & creep HP bar chevron fix */
+.card-portrait {
+  background: radial-gradient(circle at 50% 42%, rgba(92, 128, 172, 0.22), rgba(18, 22, 31, 0.96));
+  border: 1px solid rgba(154, 174, 206, 0.18);
+}
+.card .bar {
+  margin-top: 8px;
+}
+.card-expand {
+  top: 6px;
+  right: 6px;
+}
+.bar {
+  background: rgba(12, 15, 22, 0.85);
+  border: 1px solid rgba(154, 174, 206, 0.16);
+  border-radius: 6px;
+}
+.bar i {
+  background: linear-gradient(90deg, #2f9c64, #5cd896);
+}
+.bar.hp.low i {
+  background: linear-gradient(90deg, #b83238, #f06868);
+}
+
+/* Inputs & Selects */
+select,
+input[type='search'] {
+  background: #1b202b;
+  border: 1px solid rgba(154, 174, 206, 0.28);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+select:focus-visible,
+input[type='search']:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 1px;
+}
+
+/* Loadout dialog layout fixes (hero select clipping & checkbox spacing) */
+.loadout .loadout-hero select {
+  min-width: 170px;
+}
+.loadout .run-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+.loadout .run-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  justify-content: flex-start;
+}
+.loadout .loadout-skills {
+  border: 1px solid rgba(154, 174, 206, 0.18);
+  border-radius: 10px;
+  background: rgba(14, 18, 26, 0.45);
+}
+.loadout .shell-count {
+  color: var(--amber-1);
+}
+
+/* Title Screen polish */
+.title-screen .eyebrow {
+  color: var(--amber-1);
+  letter-spacing: 0.16em;
+}
+.title-screen .logo {
+  text-shadow:
+    0 4px 0 rgba(164, 114, 34, 0.85),
+    0 12px 34px rgba(234, 185, 84, 0.28);
+}
+.title-screen .title-card button.primary {
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}

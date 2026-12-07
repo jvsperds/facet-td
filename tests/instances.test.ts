@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { expect, test } from 'vitest';
-import { createInstanceBatch } from '../src/world/instances';
+import { createInstanceBatch, createTowerBatch } from '../src/world/instances';
 
 test('shared piece geometry renders as one dynamic instance batch', () => {
   const geometry = new THREE.BoxGeometry(1, 1, 1);
@@ -29,4 +29,27 @@ test('different shadow flags stay in separate batches', () => {
   const b = new THREE.Mesh(geometry, material);
   b.castShadow = true;
   expect(createInstanceBatch([a, b]).drawCalls).toBe(2);
+});
+
+test('vertex-color static tower batch collapses many distinct tower colors into minimal draw calls', () => {
+  const towers: THREE.Object3D[] = [];
+  for (let i = 0; i < 60; i++) {
+    const g = new THREE.Group();
+    g.position.set(i * 2, 0, 0);
+    const base = new THREE.Mesh(
+      new THREE.BoxGeometry(0.5, 0.5, 0.5),
+      new THREE.MeshStandardMaterial({ color: 0x555555 + i * 100, roughness: 0.95 }),
+    );
+    const gem = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.3, 0),
+      new THREE.MeshStandardMaterial({ color: 0x112233 + i * 2000, roughness: 0.3 }),
+    );
+    gem.position.y = 0.6;
+    g.add(base, gem);
+    towers.push(g);
+  }
+  const batch = createTowerBatch(towers);
+  // 60 unique stone colors + 60 unique gem colors -> 2 vertex-colored draw calls total!
+  expect(batch.drawCalls).toBe(2);
+  batch.dispose();
 });
