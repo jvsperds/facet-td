@@ -877,6 +877,12 @@ export function createPieces(
           creep.obj.rotation.y,
         );
       }
+      // Track each tower's primary attack target this tick so splash cleave waves only fire when
+      // at least one *other* creep takes cleave damage.
+      const primaryTarget = new Map<number, number>();
+      for (const e of game.events) {
+        if (e.type === 'attack' && e.via === 'attack') primaryTarget.set(e.from, e.to);
+      }
       for (const e of game.events)
         if (e.type === 'leak' && castleGate) {
           const creep = creeps.get(e.id);
@@ -889,7 +895,9 @@ export function createPieces(
             attackers.push({ obj, from: obj.position.clone(), age: 0 });
           }
         } else if (e.type === 'attack') {
-          if ((e.via === 'attack' || e.via === 'split') && e.damage <= 0) continue;
+          if ((e.via === 'attack' || e.via === 'split' || e.via === 'splash') && e.damage <= 0)
+            continue;
+          if (e.via === 'splash' && primaryTarget.get(e.from) === e.to) continue;
           const gem = game.gems.find((g) => g.id === e.from);
           const previous = creeps.get(e.to);
           if (!gem) continue;

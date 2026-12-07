@@ -82,11 +82,20 @@ const to = new THREE.Vector3(2, 0.5, 0);
 const mesh = (scene: THREE.Scene, name: string) =>
   scene.getObjectByName(name) as THREE.InstancedMesh;
 
-test('a splash attack lands a shell, then a shockwave sized to the splash radius', () => {
+test('a splash attack lands a shell, then a shockwave sized to the splash radius only when cleaving', () => {
+  // Single-target hit with no cleaved victims produces no cleave wave.
+  const soloScene = new THREE.Scene();
+  const soloFx = createEffects(soloScene);
+  soloFx.hit('attack', tower('gemtd_r1'), from, to, false);
+  soloFx.frame(0.3, false);
+  expect(mesh(soloScene, 'combat-impacts-wave').count).toBe(0);
+
+  // When splash damages another creep, a single cleave wave lands sized to the splash radius.
   const scene = new THREE.Scene();
   const fx = createEffects(scene);
   fx.hit('attack', tower('gemtd_r1'), from, to, false);
-  fx.hit('splash', tower('gemtd_r1'), from, to, false); // victims add nothing over the wave
+  fx.hit('splash', tower('gemtd_r1'), from, new THREE.Vector3(2.4, 0.5, 0.3), false);
+  fx.hit('splash', tower('gemtd_r1'), from, new THREE.Vector3(2.2, 0.5, -0.4), false); // extra victims add no second wave
   fx.frame(0.1, false);
   expect(mesh(scene, 'combat-projectiles-heavy').count).toBe(1);
   expect(mesh(scene, 'combat-impacts-wave').count).toBe(0);

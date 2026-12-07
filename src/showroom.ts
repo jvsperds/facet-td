@@ -704,6 +704,10 @@ export function mountShowroom(data: GameData) {
     const muzzle = new THREE.Vector3(0, muzzleY, 0);
     const primary = dummyTargets[0].pos;
     vEffects.hit('attack', spec, muzzle, primary.clone(), false);
+    const hasSplash = spec.abilities.some((a) => a.kind === 'splash');
+    if (hasSplash && dummyTargets.length > 1) {
+      vEffects.hit('splash', spec, muzzle, dummyTargets[1].pos.clone(), false);
+    }
     const hasSplit = spec.abilities.some((a) => a.kind === 'split');
     if (hasSplit && dummyTargets.length > 1) {
       for (let i = 1; i < dummyTargets.length; i++) {

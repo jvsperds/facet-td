@@ -553,8 +553,16 @@ function cleaveArcGeometry(
 }
 
 const impactGeometry: Record<Exclude<ImpactStyle, 'none'>, () => THREE.BufferGeometry> = {
-  // Directional faceted cleave crescent sweeping away from the attack (3 leading crystal teeth).
-  ring: () => cleaveArcGeometry(0.55, 1.0, Math.PI * 0.42, 6, 3),
+  // Subtle crisp 4-point faceted crystal flash at a single-target impact point (not a cleave sweep).
+  ring: () =>
+    mergeFaceted(
+      [0, 1, 2, 3].map((i) =>
+        new THREE.ConeGeometry(0.08, 0.34, 4)
+          .rotateZ(-Math.PI / 2)
+          .translate(0.18, 0, 0)
+          .rotateY((i * Math.PI) / 2 + Math.PI / 4),
+      ),
+    ),
   // Six-spoke crystal snowflake lying flat with faceted center prism.
   flake: () =>
     mergeFaceted([
@@ -1073,6 +1081,8 @@ export function createEffects(scene: THREE.Scene) {
   let seed = 0;
   /** When each tower last drew an attack (effect clock). */
   const lastDrawn = new Map<number, number>();
+  /** When each tower last spawned a cleave wave (at most one per volley, only when cleaving). */
+  const lastWave = new Map<number, number>();
   /** Last creep hit position per tower, for target-to-target chain lightning and chain frost bounces. */
   const lastTarget = new Map<number, { pos: THREE.Vector3; at: number }>();
   let overwriteIdx = 0;
@@ -1178,19 +1188,25 @@ export function createEffects(scene: THREE.Scene) {
             size: (lethal ? 1.6 : 1) * (basic ? 0.85 + basic.quality * 0.06 : 1),
           });
         }
-        const splash = via === 'attack' ? splashRadius(tower.abilities) : 0;
-        if (splash)
+      } else if (via === 'splash') {
+        // Render the cleave wave only when splash actually hits another creep (at most one per volley).
+        const splash = splashRadius(tower.abilities);
+        const prevWave = lastWave.get(tower.id);
+        if (splash && (prevWave === undefined || clock - prevWave >= FX_GAP)) {
+          lastWave.set(tower.id, clock);
+          const primary = lastTarget.get(tower.id)?.pos ?? end;
           push({
             shot: null,
             qScale: 1,
             impact: 'wave',
             burst: null,
             start,
-            end: new THREE.Vector3(end.x, 0.04, end.z),
+            end: new THREE.Vector3(primary.x, 0.04, primary.z),
             color: baseColor,
             travel: TRAVEL.heavy,
             size: splash,
           });
+        }
       } else if (via === 'dot') {
         particles.burst(end, baseColor, 'venom', 4, 0.7);
         push({
@@ -1623,6 +1639,7 @@ export function createEffects(scene: THREE.Scene) {
     clear() {
       effects.length = 0;
       lastDrawn.clear();
+      lastWave.clear();
       lastTarget.clear();
       for (let i = 0; i < allInstanced.length; i++) {
         const mesh = allInstanced[i];
