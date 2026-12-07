@@ -802,7 +802,7 @@ export function createEffects(scene: THREE.Scene) {
         new THREE.MeshBasicMaterial({
           side: THREE.DoubleSide,
           transparent: true,
-          opacity: style === 'wave' ? 0.4 : 0.75,
+          opacity: style === 'wave' ? 0.18 : style === 'ring' ? 0.32 : 0.55,
           depthWrite: false,
         }),
         style === 'ring' ? 'combat-impacts' : `combat-impacts-${style}`,
