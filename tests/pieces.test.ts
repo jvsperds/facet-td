@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { loadData } from '../src/data';
 import { Sim } from '../src/sim/sim';
 import { createAimer } from '../src/world/aim';
+import { createMvpBanner } from '../src/world/mvp-banner';
 import { createPieces, placedTower, towerModel } from '../src/world/pieces';
 import { creepModel } from '../src/world/creep-model';
 
@@ -427,4 +428,19 @@ test('debuffed creeps tint by status and show orbiting crystal pips for stacked 
     if (o instanceof THREE.InstancedMesh && o.instanceColor) hasInstanceTint = true;
   });
   expect(hasInstanceTint).toBe(true);
+});
+
+test('3D MVP banner builds flowing cloth geometry and switches to gold at full stack', () => {
+  const banner = createMvpBanner();
+  expect(banner.group.name).toBe('mvp-banner');
+  expect(banner.maxed).toBe(false);
+  let meshes = 0;
+  banner.group.traverse((o) => {
+    if (o instanceof THREE.Mesh) meshes++;
+  });
+  expect(meshes).toBeGreaterThanOrEqual(4);
+  banner.frame(1.5, false);
+  banner.setMaxed(true);
+  expect(banner.maxed).toBe(true);
+  banner.frame(2.0, true);
 });

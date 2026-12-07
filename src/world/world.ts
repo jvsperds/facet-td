@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import type { Board, Cell } from '../sim/board';
-import type { Game } from '../sim/game';
-import { TICK_HZ } from '../sim/game';
+import { MVP_CAP, MVP_STEP, TICK_HZ, type Game } from '../sim/game';
 import { createEnvironment } from './environment';
+import { createMvpBanner } from './mvp-banner';
 import { createPieces } from './pieces';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { TURRET_TOP, WALL_TOP } from './walls';
@@ -357,19 +357,11 @@ export function createWorld(board: Board, game: Game) {
   const betterRings = glowRing('#6FB7FF');
   const draftRings = glowRing('#6FE6A8');
   const ringPose = new THREE.Matrix4();
-  // The last wave's MVP: two red arcs that circle its tower until the next wave starts (Dota's
-  // MVP swirl). Drawn over the walls so the tower reads from any angle.
-  const mvpRing = new THREE.Group();
-  for (const start of [0, Math.PI]) {
-    const arc = new THREE.Mesh(
-      new THREE.RingGeometry(0.5, 0.6, 24, 1, start, Math.PI * 0.7).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: '#E2453C', transparent: true, depthTest: false }),
-    );
-    arc.renderOrder = 10;
-    mvpRing.add(arc);
-  }
-  mvpRing.visible = false;
-  scene.add(mvpRing);
+  // The last wave's MVP: a flowing 3D faceted war-banner planted on the tower's turret corner.
+  // Crimson while building stacks; gleaming royal gold at full stack (level 10 / MVP_CAP).
+  const mvpBanner = createMvpBanner();
+  mvpBanner.group.visible = false;
+  scene.add(mvpBanner.group);
   // Maze guide (guides.ts): a flat gold tile on every cell the chosen guide wants filled.
   const mazeGuide = new THREE.InstancedMesh(
     new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2),
@@ -624,7 +616,7 @@ export function createWorld(board: Board, game: Game) {
     (combineRings.material as THREE.MeshBasicMaterial).opacity = breath;
     (betterRings.material as THREE.MeshBasicMaterial).opacity = breath * 0.8;
     (draftRings.material as THREE.MeshBasicMaterial).opacity = breath * 0.85;
-    if (mvpRing.visible && !reducedMotion.matches) mvpRing.rotation.y = now / 600;
+    if (mvpBanner.group.visible) mvpBanner.frame(now / 1000, reducedMotion.matches);
     const marked =
       markedCreep === null ? undefined : pieces.creepPoints().find((p) => p.id === markedCreep);
     creepRing.visible = !!marked;
@@ -760,12 +752,13 @@ export function createWorld(board: Board, game: Game) {
     setDimmedTowers(cells: Cell[]) {
       pieces.setDimmed(cells);
     },
-    /** Circle the last wave's MVP tower, or nothing. */
-    setMvp(cell: Cell | null) {
-      mvpRing.visible = cell !== null;
+    /** Plant a flowing 3D MVP banner on the tower (gold at full stack), or hide it. */
+    setMvp(cell: Cell | null, level = 1) {
+      mvpBanner.group.visible = cell !== null;
       if (!cell) return;
+      mvpBanner.setMaxed(level * MVP_STEP >= MVP_CAP);
       const { x, z } = toScene(cell);
-      mvpRing.position.set(x, TURRET_TOP + 0.03, z);
+      mvpBanner.group.position.set(x, TURRET_TOP, z);
     },
     /** Mark a maze guide's cells, or clear it with an empty list. */
     setMazeGuide(cells: readonly Cell[], clear: readonly (Cell & { tower?: boolean })[] = []) {

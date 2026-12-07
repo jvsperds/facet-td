@@ -7,6 +7,7 @@ import { readTowerAbilities, type TowerAbility } from './sim/abilities';
 import { createAimer } from './world/aim';
 import { animateCreep, creepLimbs, creepModel } from './world/creep-model';
 import { attackOf, createEffects, shotStyle, type Tower as EffectTower } from './world/effects';
+import { createMvpBanner } from './world/mvp-banner';
 import { pedalHead } from './world/pedal-models';
 import {
   creepStatusTint,
@@ -480,6 +481,7 @@ export function mountShowroom(data: GameData) {
           <button class="sr-btn" id="sr-fire">Fire</button>
           <button class="sr-btn" id="sr-autofire">Auto-Fire</button>
           <button class="sr-btn" id="sr-aura">Aura / Field</button>
+          <button class="sr-btn" id="sr-mvp">MVP Banner</button>
         </div>
         <div class="sr-vgroup">
           <span class="sr-vlabel">Dummy</span>
@@ -517,6 +519,7 @@ export function mountShowroom(data: GameData) {
   const fireBtn = modal.querySelector('#sr-fire') as HTMLButtonElement;
   const autoFireBtn = modal.querySelector('#sr-autofire') as HTMLButtonElement;
   const auraBtn = modal.querySelector('#sr-aura') as HTMLButtonElement;
+  const mvpBtn = modal.querySelector('#sr-mvp') as HTMLButtonElement;
   const lowQBtn = modal.querySelector('#sr-lowq') as HTMLButtonElement;
   const reducedBtn = modal.querySelector('#sr-reduced') as HTMLButtonElement;
   const dummyBtns = [...modal.querySelectorAll<HTMLButtonElement>('[data-dummy]')];
@@ -537,6 +540,9 @@ export function mountShowroom(data: GameData) {
   setupLights(vScene);
   const vCam = new THREE.OrthographicCamera();
   const vEffects = createEffects(vScene);
+  const vMvpBanner = createMvpBanner();
+  vMvpBanner.group.visible = false;
+  vScene.add(vMvpBanner.group);
 
   // Studio floor pad + dummy target group for the tower Attack Stage.
   const attackStageGroup = new THREE.Group();
@@ -598,6 +604,7 @@ export function mountShowroom(data: GameData) {
   let vAttackStage = false;
   let vAutoFire = false;
   let vShowAura = false;
+  let vMvpMode: 0 | 1 | 2 = 0; // 0: off, 1: crimson, 2: gold max
   let vLowQ = false;
   let vReduced = false;
   let vDummyMode: DummyMode = 'ground';
@@ -754,6 +761,7 @@ export function mountShowroom(data: GameData) {
         animateCreep(d.limbs, attackClock, d.flying, !vReduced && vSpeed > 0);
       }
       const t0 = performance.now();
+      if (vMvpBanner.group.visible) vMvpBanner.frame(attackClock, vReduced);
       vEffects.frame(dt, vReduced, vCam);
       drawViewer();
       const frameMs = performance.now() - t0;
@@ -983,12 +991,17 @@ export function mountShowroom(data: GameData) {
       autoFireBtn.classList.remove('active');
     }
     if (!isTower) {
+      vMvpBanner.group.visible = false;
       if (vAttackStage) setAttackStage(false);
-    } else if (vAttackStage) {
-      vEffects.clear();
-      pendingDots = [];
-      syncAuraPreview();
-      nextFireAt = attackClock + 0.08;
+    } else {
+      vMvpBanner.group.visible = vMvpMode > 0;
+      if (vMvpMode > 0) vMvpBanner.setMaxed(vMvpMode === 2);
+      if (vAttackStage) {
+        vEffects.clear();
+        pendingDots = [];
+        syncAuraPreview();
+        nextFireAt = attackClock + 0.08;
+      }
     }
     drawViewer();
   }
@@ -1150,6 +1163,18 @@ export function mountShowroom(data: GameData) {
     auraBtn.classList.toggle('active', vShowAura);
     if (vShowAura && !vAttackStage) setAttackStage(true);
     syncAuraPreview();
+    drawViewer();
+  };
+  mvpBtn.onclick = () => {
+    vMvpMode = ((vMvpMode + 1) % 3) as 0 | 1 | 2;
+    mvpBtn.classList.toggle('active', vMvpMode > 0);
+    mvpBtn.textContent =
+      vMvpMode === 2 ? 'MVP: Gold' : vMvpMode === 1 ? 'MVP: Crimson' : 'MVP Banner';
+    vMvpBanner.group.visible = vMvpMode > 0;
+    if (vMvpMode > 0) {
+      vMvpBanner.setMaxed(vMvpMode === 2);
+      if (!vAttackStage) setAttackStage(true);
+    }
     drawViewer();
   };
   lowQBtn.onclick = () => {
