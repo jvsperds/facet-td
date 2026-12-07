@@ -130,12 +130,49 @@ test('clear resets active projectiles, impacts, and strokes immediately', () => 
   fx.hit('attack', tower('gemtd_r1'), from, to, false);
   fx.frame(0.05, false);
   expect(fx.strokeCount).toBeGreaterThan(0);
+  expect(fx.particleCount).toBeGreaterThan(0);
   expect(mesh(scene, 'combat-projectiles-heavy').count).toBe(1);
   fx.clear();
   expect(fx.strokeCount).toBe(0);
+  expect(fx.particleCount).toBe(0);
   expect(mesh(scene, 'combat-projectiles-heavy').count).toBe(0);
+  expect(mesh(scene, 'combat-projectiles-heavy').visible).toBe(false);
   fx.frame(0.05, false);
   expect(fx.strokeCount).toBe(0);
+});
+
+test('strokes use indexed quads, GPU particles spawn on impact and hide under reduced motion', () => {
+  const scene = new THREE.Scene();
+  const fx = createEffects(scene);
+  const strokeMesh = scene.getObjectByName('combat-strokes') as THREE.Mesh;
+  expect(strokeMesh.geometry.index).not.toBeNull();
+  expect(strokeMesh.visible).toBe(false);
+
+  fx.hit('attack', tower('gemtd_b1'), from, to, false);
+  fx.frame(0.05, false);
+  expect(strokeMesh.visible).toBe(true);
+  expect(mesh(scene, 'combat-projectiles-frost').visible).toBe(true);
+  // Impact burst fires once the frost projectile lands.
+  fx.frame(0.15, false);
+  expect(fx.particleCount).toBeGreaterThan(0);
+  const particlesMesh = scene.getObjectByName('combat-particles') as THREE.Points;
+  expect(particlesMesh.visible).toBe(true);
+  // Reduced motion hides particles immediately.
+  fx.frame(0.01, true);
+  expect(particlesMesh.visible).toBe(false);
+  // Low quality tier caps burst density and stays bounded under heavy fire.
+  fx.setQuality('low');
+  for (let i = 0; i < 200; i++) {
+    fx.hit(
+      'attack',
+      { ...tower('gemtd_juxingfenhongzuanshi'), id: i + 10, name: 'gemtd_juxingfenhongzuanshi' },
+      from,
+      to,
+      false,
+    );
+  }
+  fx.frame(0.02, false);
+  expect(fx.particleCount).toBeLessThanOrEqual(600);
 });
 
 test('lightning strikes instantly; poison ticks puff; reduced motion skips travel', () => {

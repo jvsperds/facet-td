@@ -28,19 +28,28 @@ void main() {
 }`;
 
 export function createStrokes(scene: THREE.Scene) {
-  const positions = new Float32Array(MAX_QUADS * 6 * 3);
-  const colors = new Float32Array(MAX_QUADS * 6 * 4);
-  const sts = new Float32Array(MAX_QUADS * 6 * 2);
+  const positions = new Float32Array(MAX_QUADS * 4 * 3);
+  const colors = new Float32Array(MAX_QUADS * 4 * 4);
+  const sts = new Float32Array(MAX_QUADS * 4 * 2);
+  const indices = new Uint16Array(MAX_QUADS * 6);
+  for (let i = 0; i < MAX_QUADS; i++) {
+    const v = i * 4;
+    const j = i * 6;
+    indices[j] = v;
+    indices[j + 1] = v + 1;
+    indices[j + 2] = v + 2;
+    indices[j + 3] = v;
+    indices[j + 4] = v + 2;
+    indices[j + 5] = v + 3;
+  }
+  const posAttr = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage);
+  const colAttr = new THREE.BufferAttribute(colors, 4).setUsage(THREE.DynamicDrawUsage);
+  const stAttr = new THREE.BufferAttribute(sts, 2).setUsage(THREE.DynamicDrawUsage);
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute(
-    'position',
-    new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage),
-  );
-  geometry.setAttribute(
-    'rgba',
-    new THREE.BufferAttribute(colors, 4).setUsage(THREE.DynamicDrawUsage),
-  );
-  geometry.setAttribute('st', new THREE.BufferAttribute(sts, 2).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute('position', posAttr);
+  geometry.setAttribute('rgba', colAttr);
+  geometry.setAttribute('st', stAttr);
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.setDrawRange(0, 0);
   const mesh = new THREE.Mesh(
     geometry,
@@ -56,6 +65,7 @@ export function createStrokes(scene: THREE.Scene) {
   mesh.name = 'combat-strokes';
   mesh.frustumCulled = false;
   mesh.renderOrder = 6;
+  mesh.visible = false;
   scene.add(mesh);
 
   let quads = 0;
@@ -111,7 +121,7 @@ export function createStrokes(scene: THREE.Scene) {
       if (side.lengthSq() < 1e-8) side.set(1, 0, 0);
       side.normalize();
     }
-    const n = quads++ * 6;
+    const n = quads++ * 4;
     a.copy(from).addScaledVector(side, -wa / 2);
     b.copy(from).addScaledVector(side, wa / 2);
     c.copy(to).addScaledVector(side, wb / 2);
@@ -119,9 +129,7 @@ export function createStrokes(scene: THREE.Scene) {
     corner(n, a, color, alpha, -1, cap[0]);
     corner(n + 1, b, color, alpha, 1, cap[0]);
     corner(n + 2, c, color, alphaB, 1, cap[1]);
-    corner(n + 3, a, color, alpha, -1, cap[0]);
-    corner(n + 4, c, color, alphaB, 1, cap[1]);
-    corner(n + 5, d, color, alphaB, -1, cap[1]);
+    corner(n + 3, d, color, alphaB, -1, cap[1]);
   }
 
   return {
@@ -141,14 +149,26 @@ export function createStrokes(scene: THREE.Scene) {
       width: number | ((s: number) => number),
       color: THREE.Color,
       alpha: number | ((s: number) => number),
+      length = points.length,
     ) {
-      const w = typeof width === 'number' ? () => width : width;
-      const al = typeof alpha === 'number' ? () => alpha : alpha;
-      const last = points.length - 1;
+      const last = length - 1;
+      if (last <= 0) return;
+      const wFn = typeof width === 'function' ? width : null;
+      const aFn = typeof alpha === 'function' ? alpha : null;
+      const wNum = wFn ? 0 : (width as number);
+      const aNum = aFn ? 0 : (alpha as number);
       for (let i = 0; i < last; i++) {
         const s0 = i / last;
         const s1 = (i + 1) / last;
-        quad(points[i], points[i + 1], w(s0), w(s1), color, al(s0), al(s1));
+        quad(
+          points[i],
+          points[i + 1],
+          wFn ? wFn(s0) : wNum,
+          wFn ? wFn(s1) : wNum,
+          color,
+          aFn ? aFn(s0) : aNum,
+          aFn ? aFn(s1) : aNum,
+        );
       }
     },
     /** A round glow of radius `r` facing the camera. */
@@ -168,13 +188,20 @@ export function createStrokes(scene: THREE.Scene) {
     },
     end() {
       geometry.setDrawRange(0, quads * 6);
+      mesh.visible = quads > 0;
       if (!quads && !drawn) return;
-      // Upload only the vertices in use: the whole buffer is over a megabyte.
-      for (const name of ['position', 'rgba', 'st']) {
-        const attribute = geometry.attributes[name] as THREE.BufferAttribute;
-        attribute.clearUpdateRanges();
-        attribute.addUpdateRange(0, quads * 6 * attribute.itemSize);
-        attribute.needsUpdate = true;
+      // Upload only the vertices in use (4 per quad): avoids touching the idle tail of the buffer.
+      if (quads > 0) {
+        const verts = quads * 4;
+        posAttr.clearUpdateRanges();
+        posAttr.addUpdateRange(0, verts * 3);
+        posAttr.needsUpdate = true;
+        colAttr.clearUpdateRanges();
+        colAttr.addUpdateRange(0, verts * 4);
+        colAttr.needsUpdate = true;
+        stAttr.clearUpdateRanges();
+        stAttr.addUpdateRange(0, verts * 2);
+        stAttr.needsUpdate = true;
       }
       drawn = quads;
     },
