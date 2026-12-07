@@ -384,3 +384,47 @@ test('zero-damage towers such as Asteriated Ruby do not render attack animations
   expect(strokes.visible).toBe(false);
   expect(heavy.count).toBe(0);
 });
+
+test('debuffed creeps tint by status and show orbiting crystal pips for stacked debuffs', () => {
+  const sim = new Sim(loadData('classic'), 1);
+  const { game } = sim;
+  const scene = new THREE.Scene();
+  const pieces = createPieces(scene, game);
+  game.creeps = [
+    {
+      id: 7,
+      name: 'gemtd_mengzhu',
+      hp: 80,
+      maxHp: 80,
+      armor: 2,
+      speed: 3,
+      x: 18,
+      y: 18,
+      step: 0,
+      fly: false,
+      boss: false,
+      damage: 1,
+      modifiers: {
+        tower_slow1: { expires: 100, slow: -40, armor: 0 },
+        tower_du1: {
+          expires: 100,
+          slow: 0,
+          armor: 0,
+          poison: { damage: 4, next: 30, interval: 30, source: 1 },
+        },
+      },
+    },
+  ];
+  pieces.afterStep();
+  pieces.frame(1, 0.05);
+  const pips = scene.getObjectByName('creep-status-pips') as THREE.InstancedMesh;
+  expect(pips.visible).toBe(true);
+  expect(pips.count).toBe(2); // frost + poison
+  // Instance tint color is applied on the creep batch.
+  const group = scene.getObjectByName('creep-instances')!;
+  let hasInstanceTint = false;
+  group.traverse((o) => {
+    if (o instanceof THREE.InstancedMesh && o.instanceColor) hasInstanceTint = true;
+  });
+  expect(hasInstanceTint).toBe(true);
+});

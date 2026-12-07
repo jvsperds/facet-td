@@ -8,7 +8,14 @@ import { createAimer } from './world/aim';
 import { animateCreep, creepLimbs, creepModel } from './world/creep-model';
 import { attackOf, createEffects, shotStyle, type Tower as EffectTower } from './world/effects';
 import { pedalHead } from './world/pedal-models';
-import { towerColor, towerModel, towerMuzzleY } from './world/pieces';
+import {
+  creepStatusTint,
+  STATUS_COLORS,
+  towerColor,
+  towerModel,
+  towerMuzzleY,
+  type CreepStatus,
+} from './world/pieces';
 import { buildShatterGeometry, createShatterMaterial } from './world/shatter';
 import { cellKey, wallMesh, wallRaster, type Occupancy, type WallStyle } from './world/walls';
 
@@ -579,6 +586,8 @@ export function mountShowroom(data: GameData) {
   let vEl = 0.5;
   let vZoom = 1;
   let vImm = 0;
+  let vCreepStatuses: CreepStatus[] = [];
+  let statusPipGroup: THREE.Group | null = null;
   let vQuality = 1;
   let vWire = false;
   let vAnim = false;
@@ -855,10 +864,44 @@ export function mountShowroom(data: GameData) {
       applyWire(currentObj, false);
       vScene.remove(currentObj);
     }
+    if (statusPipGroup) {
+      vScene.remove(statusPipGroup);
+      statusPipGroup = null;
+    }
     if (currentDisc) vScene.remove(currentDisc);
     currentObj = entry.build(entry.isCreep ? vImm : entry.gemCode ? vQuality : 0);
     currentLimbs = entry.isCreep ? creepLimbs(currentObj) : [];
     currentAimer = entry.towerId ? createAimer(currentObj) : null;
+    if (entry.isCreep && vCreepStatuses.length) {
+      const tint = creepStatusTint(vCreepStatuses, 0, new THREE.Color(), true);
+      currentObj.traverse((o) => {
+        if (!(o instanceof THREE.Mesh) || Array.isArray(o.material)) return;
+        const mat = o.material as THREE.MeshStandardMaterial;
+        if (mat.transparent && mat.opacity < 0.5) return;
+        const cloned = mat.clone();
+        cloned.color.multiply(tint);
+        o.material = cloned;
+      });
+      const b = new THREE.Box3().setFromObject(currentObj);
+      statusPipGroup = new THREE.Group();
+      const n = vCreepStatuses.length;
+      const r = n === 1 ? 0 : 0.24;
+      vCreepStatuses.forEach((st, i) => {
+        const ang = (i * Math.PI * 2) / n;
+        const pip = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.085, 0).scale(0.75, 1.55, 0.75),
+          new THREE.MeshStandardMaterial({
+            color: STATUS_COLORS[st],
+            flatShading: true,
+            roughness: 0.2,
+            metalness: 0.15,
+          }),
+        );
+        pip.position.set(Math.cos(ang) * r, b.max.y + 0.14, Math.sin(ang) * r);
+        statusPipGroup!.add(pip);
+      });
+      vScene.add(statusPipGroup);
+    }
     vScene.add(currentObj);
     applyWire(currentObj, vWire);
 
@@ -893,6 +936,27 @@ export function mountShowroom(data: GameData) {
         };
         immBar.append(b);
       });
+      const statusPresets: [string, CreepStatus[]][] = [
+        ['Frost', ['frost']],
+        ['Poison', ['poison']],
+        ['Burn', ['burn']],
+        ['Shred', ['shred']],
+        ['Stun', ['stun']],
+        ['Frost+Poison', ['frost', 'poison']],
+      ];
+      for (const [label, list] of statusPresets) {
+        const active =
+          vCreepStatuses.length === list.length &&
+          list.every((s, idx) => vCreepStatuses[idx] === s);
+        const b = document.createElement('button');
+        b.className = `sr-btn ${active ? 'active' : ''}`;
+        b.textContent = label;
+        b.onclick = () => {
+          vCreepStatuses = active ? [] : [...list];
+          loadViewer(currentIdx);
+        };
+        immBar.append(b);
+      }
     } else if (entry.gemCode) {
       for (let q = 1; q <= 6; q++) {
         const b = document.createElement('button');
