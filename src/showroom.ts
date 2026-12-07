@@ -8,7 +8,7 @@ import { createAimer } from './world/aim';
 import { animateCreep, creepLimbs, creepModel } from './world/creep-model';
 import { attackOf, createEffects, shotStyle, type Tower as EffectTower } from './world/effects';
 import { pedalHead } from './world/pedal-models';
-import { towerColor, towerModel } from './world/pieces';
+import { towerColor, towerModel, towerMuzzleY } from './world/pieces';
 import { buildShatterGeometry, createShatterMaterial } from './world/shatter';
 import { cellKey, wallMesh, wallRaster, type Occupancy, type WallStyle } from './world/walls';
 
@@ -640,7 +640,8 @@ export function mountShowroom(data: GameData) {
     const entry = visibleList[currentIdx];
     const spec = activeEffectTower(entry);
     if (!spec || !dummyTargets.length) return;
-    const muzzle = new THREE.Vector3(0, 1.2, 0);
+    const muzzleY = currentObj ? towerMuzzleY(currentObj) : 1.2;
+    const muzzle = new THREE.Vector3(0, muzzleY, 0);
     const primary = dummyTargets[0].pos;
     vEffects.hit('attack', spec, muzzle, primary.clone(), false);
     const hasSplit = spec.abilities.some((a) => a.kind === 'split');

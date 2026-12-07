@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { TowerAbility } from '../sim/abilities';
 import { BOARD_SIZE } from '../sim/board';
-import type { HitVia } from '../sim/game';
+import { isBasicGem, qualityOf, type HitVia } from '../sim/game';
 import { createParticlePool, type ParticlePreset } from './particles';
 import { createStrokes } from './strokes';
 import { toCell } from './view';
@@ -64,8 +64,8 @@ const ATTACK: Record<string, [AttackStyle, string]> = {
   gemtd_juxingfenhongzuanshi: ['laguna', '#ff5fd2'], // Huge Pink Diamond
   gemtd_jixueshi: ['zap', '#ff5a4a'], // Bloodstone
   gemtd_gudaidejixueshi: ['zap', '#ff8a3a'], // Antique Bloodstone
-  gemtd_you238: ['glob', '#b6ff3a'], // Uranium-238
-  gemtd_you235: ['glob', '#ffe23a'], // Uranium-235
+  gemtd_you238: ['shard', '#b6ff3a'], // Uranium-238
+  gemtd_you235: ['line', '#ffe23a'], // Uranium-235
   gemtd_shuaibiankaipayou: ['ray', '#4fd8ff'], // Depleted Kyparium
   gemtd_xuehonghuoshan: ['glob', '#ff5a1a'], // Volcano
   gemtd_shenhaizhenzhu: ['orb', '#f4f0d0'], // Deepsea Pearl
@@ -89,6 +89,7 @@ const ATTACK: Record<string, [AttackStyle, string]> = {
   gemtd_xiameishi: ['zap', '#ffd040'], // Fantastic Miss Shrimp
   gemtd_ranshaozhishi: ['orb', '#6fc0ff'], // The Burning Stone
   gemtd_geluanshi: ['ray', '#fff0c0'], // Geluanshi
+  gemtd_zhenjiazhishi: ['orb', '#e3e7f0'], // Truth/Falsehood Stone
 };
 /** A combined or special tower's GemTD attack style and colour; basic gems have none. */
 export const attackOf = (name: string) => ATTACK[name] ?? null;
@@ -389,6 +390,10 @@ type Effect = {
   shot: ShotStyle | null;
   /** GemTD attack style, for combined and special towers. */
   style?: AttackStyle;
+  /** Basic gem family code ('d'|'b'|'y'|'r'|'g'|'q'|'p'|'e') for silhouette/glint identity. */
+  gemFamily?: string;
+  /** Quality scale factor (Q1..Q6) for basic gems (1 for combined/special). */
+  qScale: number;
   /** The bright inner colour of a styled attack. */
   core?: THREE.Color;
   impact: ImpactStyle;
@@ -514,7 +519,23 @@ function burstForShot(style: ShotStyle): ParticlePreset {
   }
 }
 
-function burstForAttack(kind: AttackStyle): ParticlePreset {
+function burstForAttack(kind: AttackStyle, abilities: readonly TowerAbility[]): ParticlePreset {
+  if (abilities.some((a) => a.kind === 'trait' && a.name === 'tower_chain_frost')) return 'frost';
+  if (abilities.some((a) => a.kind === 'field' && !a.ally && groundFamily(a) === 'frost'))
+    return 'frost';
+  if (abilities.some((a) => a.kind === 'slow')) return 'frost';
+  if (abilities.some((a) => a.kind === 'poison')) return 'venom';
+  if (abilities.some((a) => a.kind === 'field' && !a.ally && groundFamily(a) === 'burn'))
+    return 'ember';
+  if (
+    abilities.some(
+      (a) =>
+        a.kind === 'armor' ||
+        (a.kind === 'field' && !a.ally && groundFamily(a) === 'shred') ||
+        (a.kind === 'hit-effect' && (a.properties.MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS ?? 0) < 0),
+    )
+  )
+    return 'splinter';
   switch (kind) {
     case 'glob':
       return 'venom';
@@ -525,6 +546,44 @@ function burstForAttack(kind: AttackStyle): ParticlePreset {
     default:
       return 'spark';
   }
+}
+
+function impactForAttack(kind: AttackStyle, abilities: readonly TowerAbility[]): ImpactStyle {
+  if (!PROJECTILE.has(kind)) return 'none';
+  if (
+    abilities.some((a) => a.kind === 'slow') ||
+    abilities.some((a) => a.kind === 'field' && !a.ally && groundFamily(a) === 'frost')
+  )
+    return 'flake';
+  if (abilities.some((a) => a.kind === 'poison')) return 'puff';
+  if (
+    abilities.some(
+      (a) =>
+        a.kind === 'armor' ||
+        (a.kind === 'field' && !a.ally && groundFamily(a) === 'shred') ||
+        (a.kind === 'hit-effect' && (a.properties.MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS ?? 0) < 0),
+    )
+  )
+    return 'shards';
+  return 'ring';
+}
+
+function isChainLightning(abilities: readonly TowerAbility[]) {
+  return abilities.some((a) => a.kind === 'script' && LIGHTNING.has(a.fn));
+}
+
+function isChainFrost(abilities: readonly TowerAbility[]) {
+  return abilities.some((a) => a.kind === 'trait' && a.name === 'tower_chain_frost');
+}
+
+function basicGemMeta(name?: string) {
+  if (!name || !isBasicGem(name)) return null;
+  const quality = qualityOf(name);
+  return {
+    family: name[6].toLowerCase(),
+    quality,
+    qScale: 0.78 + (quality - 1) * 0.11,
+  };
 }
 
 export function createEffects(scene: THREE.Scene) {
@@ -781,6 +840,8 @@ export function createEffects(scene: THREE.Scene) {
   let seed = 0;
   /** When each tower last drew an attack (effect clock). */
   const lastDrawn = new Map<number, number>();
+  /** Last creep hit position per tower, for target-to-target chain lightning and chain frost bounces. */
+  const lastTarget = new Map<number, { pos: THREE.Vector3; at: number }>();
   let overwriteIdx = 0;
 
   function push(e: Omit<Effect, 'age' | 'seed' | 'burstDone'>) {
@@ -805,7 +866,16 @@ export function createEffects(scene: THREE.Scene) {
     hit(via: HitVia, tower: Tower, start: THREE.Vector3, end: THREE.Vector3, lethal: boolean) {
       const baseColor = cachedColor(tower.color);
       const style = shotStyle(tower.abilities);
+      const basic = basicGemMeta(tower.name);
+      const qScale = basic?.qScale ?? 1;
       if (via === 'attack' || via === 'split') {
+        const prevTarget = lastTarget.get(tower.id);
+        if (prevTarget) {
+          prevTarget.pos.copy(end);
+          prevTarget.at = clock;
+        } else {
+          lastTarget.set(tower.id, { pos: end.clone(), at: clock });
+        }
         // A volley in the same tick counts as one attack.
         const last = lastDrawn.get(tower.id);
         const drawn = last === undefined || last === clock || clock - last >= FX_GAP;
@@ -815,7 +885,8 @@ export function createEffects(scene: THREE.Scene) {
           const [kind, hex] = attack;
           const tint = cachedColor(hex);
           const projectile = PROJECTILE.has(kind);
-          const preset = burstForAttack(kind);
+          const preset = burstForAttack(kind, tower.abilities);
+          const impact = impactForAttack(kind, tower.abilities);
           particles.burst(start, tint, 'muzzle', 3, 0.85);
           if (!projectile) {
             particles.burst(
@@ -829,9 +900,9 @@ export function createEffects(scene: THREE.Scene) {
           push({
             shot: null,
             style: kind,
+            qScale: 1,
             core: tint.clone().lerp(WHITE, 0.55),
-            // Projectiles fly for most of their life, then pop as a ring on the creep.
-            impact: projectile ? 'ring' : 'none',
+            impact,
             burst: projectile ? preset : null,
             start,
             end,
@@ -842,6 +913,7 @@ export function createEffects(scene: THREE.Scene) {
           if (kind === 'laguna' || kind === 'finger')
             push({
               shot: null,
+              qScale: 1,
               impact: 'ring',
               burst: null,
               start: end,
@@ -854,10 +926,15 @@ export function createEffects(scene: THREE.Scene) {
           const color = baseColor.clone();
           if (style === 'frost') color.lerp(FROST_TINT, 0.35);
           if (style === 'bolt') color.lerp(BOLT_TINT, 0.7);
-          const preset = burstForShot(style);
+          const preset = basic?.family === 'd' ? 'spark' : burstForShot(style);
+          if (basic && basic.quality >= 3) {
+            particles.burst(start, color, 'muzzle', basic.quality >= 5 ? 4 : 2, qScale * 0.75);
+          }
           if (style === 'bolt') particles.burst(end, color, 'spark', 8, lethal ? 1.3 : 1);
           push({
             shot: style,
+            gemFamily: basic?.family,
+            qScale,
             impact: IMPACT_OF[style],
             burst: style === 'bolt' ? null : preset,
             start,
@@ -865,13 +942,14 @@ export function createEffects(scene: THREE.Scene) {
             color,
             core: color.clone().lerp(WHITE, 0.6),
             travel: style === 'bolt' ? 0.12 : TRAVEL[style],
-            size: lethal ? 1.6 : 1,
+            size: (lethal ? 1.6 : 1) * (basic ? 0.85 + basic.quality * 0.06 : 1),
           });
         }
         const splash = via === 'attack' ? splashRadius(tower.abilities) : 0;
         if (splash)
           push({
             shot: null,
+            qScale: 1,
             impact: 'wave',
             burst: null,
             start: end,
@@ -884,6 +962,7 @@ export function createEffects(scene: THREE.Scene) {
         particles.burst(end, baseColor, 'venom', 4, 0.7);
         push({
           shot: null,
+          qScale: 1,
           impact: 'puff',
           burst: null,
           start: end,
@@ -893,17 +972,58 @@ export function createEffects(scene: THREE.Scene) {
           size: 0.45,
         });
       } else if (via === 'effect') {
-        particles.burst(end, baseColor, 'spark', 5, 0.8);
-        push({
-          shot: null,
-          impact: 'ring',
-          burst: null,
-          start: end,
-          end,
-          color: baseColor,
-          travel: 0,
-          size: 0.6,
-        });
+        const prev = lastTarget.get(tower.id);
+        const canBounce =
+          !!prev && clock - prev.at <= 0.65 && prev.pos.distanceToSquared(end) > 0.04;
+        const attack = tower.name ? attackOf(tower.name) : null;
+        const tint = attack ? cachedColor(attack[1]) : baseColor;
+        if (canBounce && isChainLightning(tower.abilities)) {
+          particles.burst(end, tint, 'spark', 6, 0.9);
+          push({
+            shot: null,
+            style: 'zap',
+            qScale: 1,
+            core: tint.clone().lerp(WHITE, 0.65),
+            impact: 'none',
+            burst: null,
+            start: prev.pos,
+            end,
+            color: tint,
+            travel: 0.16,
+            size: lethal ? 1.3 : 0.9,
+          });
+          prev.pos.copy(end);
+          prev.at = clock;
+        } else if (canBounce && isChainFrost(tower.abilities)) {
+          push({
+            shot: null,
+            style: 'orb',
+            qScale: 0.9,
+            core: WHITE,
+            impact: 'flake',
+            burst: 'frost',
+            start: prev.pos,
+            end,
+            color: tint,
+            travel: 0.18,
+            size: lethal ? 1.4 : 1,
+          });
+          prev.pos.copy(end);
+          prev.at = clock;
+        } else {
+          particles.burst(end, tint, 'spark', 5, 0.8);
+          push({
+            shot: null,
+            qScale: 1,
+            impact: 'ring',
+            burst: null,
+            start: end,
+            end,
+            color: tint,
+            travel: 0,
+            size: 0.6,
+          });
+        }
       }
       // Splash victims are covered by the shockwave.
     },
@@ -1199,6 +1319,7 @@ export function createEffects(scene: THREE.Scene) {
     clear() {
       effects.length = 0;
       lastDrawn.clear();
+      lastTarget.clear();
       for (let i = 0; i < allInstanced.length; i++) {
         const mesh = allInstanced[i];
         mesh.count = 0;
@@ -1232,40 +1353,70 @@ export function createEffects(scene: THREE.Scene) {
   /** A projectile in flight: its mesh or glow, with a fading trail behind it. */
   function fly(f: Effect, put: (mesh: THREE.InstancedMesh, color: THREE.Color) => void) {
     const t = f.age / f.travel;
+    const qs = f.qScale;
     along(f, t, pose.position);
     for (let k = 0; k < 5; k++) {
       along(f, Math.max(0, t - (0.32 * (4 - k)) / 4), trailPts[k]);
     }
-    const tail = f.style === 'orb' ? 0.2 : f.style === 'glob' ? 0.22 : 0.12;
+    const baseTail =
+      f.style === 'orb' ? 0.2 : f.style === 'glob' ? 0.22 : f.gemFamily === 'e' ? 0.09 : 0.12;
+    const tail = baseTail * qs;
     strokes.line(
       trailPts,
       (s) => tail * s,
       f.color,
-      (s) => 0.55 * s,
+      (s) => (f.gemFamily === 'e' ? 0.35 : 0.55) * s,
       5,
     );
     switch (f.style ?? f.shot) {
       case 'orb':
-        strokes.dot(pose.position, 0.46, f.color, 0.7);
-        strokes.dot(pose.position, 0.13, WHITE, 0.95);
+        strokes.dot(pose.position, 0.46 * qs, f.color, 0.7);
+        strokes.dot(pose.position, 0.13 * qs, WHITE, 0.95);
         return;
       case 'glob':
-        pose.scale.setScalar(1.25);
+        pose.scale.setScalar(1.25 * qs);
         put(shots.venom, f.color);
-        strokes.dot(pose.position, 0.36, f.color, 0.45);
+        strokes.dot(pose.position, 0.36 * qs, f.color, 0.45);
         return;
       case 'frost':
+        pose.lookAt(look.copy(f.end));
+        pose.scale.setScalar(qs);
+        strokes.dot(pose.position, 0.16 * qs, FROST_TINT, 0.55);
+        break;
       case 'arrow':
         pose.lookAt(look.copy(f.end));
+        pose.scale.setScalar(qs);
+        strokes.dot(pose.position, 0.14 * qs, WHITE, 0.7);
+        break;
+      case 'heavy':
+        pose.rotation.set(f.age * 8, f.age * 12, 0);
+        pose.scale.setScalar(qs);
+        strokes.dot(pose.position, 0.34 * qs, f.color, 0.65);
+        strokes.dot(pose.position, 0.12 * qs, WHITE, 0.85);
+        break;
+      case 'venom':
+        pose.scale.setScalar(qs);
+        strokes.dot(pose.position, 0.28 * qs, f.color, 0.5);
         break;
       default:
-        if (f.style === 'shard') {
-          // A cut shard flies point first, with a glint.
+        if (f.style === 'shard' || f.gemFamily === 'q') {
+          // Cut shard or Aquamarine hydro-needle flies point first, with a crisp glint.
           pose.lookAt(look.copy(f.end));
           pose.rotateX(Math.PI / 2);
-          pose.scale.set(0.8, 1.7, 0.8);
-          strokes.dot(pose.position, 0.1 + 0.06 * Math.sin(f.age * 60), WHITE, 0.9);
-        } else pose.rotation.set(0, f.age * (f.shot === 'shred' ? 40 : 12), 0);
+          pose.scale.set(0.8 * qs, 1.75 * qs, 0.8 * qs);
+          strokes.dot(pose.position, (0.1 + 0.06 * Math.sin(f.age * 60)) * qs, WHITE, 0.9);
+        } else if (f.gemFamily === 'd') {
+          // Diamond: crisp high-contrast prism with bright white specular flare.
+          pose.lookAt(look.copy(f.end));
+          pose.rotateX(Math.PI / 2);
+          pose.scale.set(1.05 * qs, 1.45 * qs, 1.05 * qs);
+          strokes.dot(pose.position, 0.24 * qs, f.core ?? WHITE, 0.85);
+          strokes.dot(pose.position, 0.12 * qs, WHITE, 1);
+        } else {
+          pose.rotation.set(0, f.age * (f.shot === 'shred' ? 40 : 12), 0);
+          pose.scale.setScalar(qs);
+          if (f.shot === 'shred') strokes.dot(pose.position, 0.2 * qs, f.color, 0.5);
+        }
     }
     put(f.style ? shots.shard : shots[f.shot as Exclude<ShotStyle, 'bolt'>], f.color);
   }

@@ -175,6 +175,45 @@ test('strokes use indexed quads, GPU particles spawn on impact and hide under re
   expect(fx.particleCount).toBeLessThanOrEqual(600);
 });
 
+test('basic gem quality scales projectiles and chain towers bounce between creeps', () => {
+  const projScale = (name: string) => {
+    const scene = new THREE.Scene();
+    const fx = createEffects(scene);
+    fx.hit('attack', { ...tower(name), name }, from, to, false);
+    fx.frame(0.05, false);
+    const m = mesh(scene, 'combat-projectiles-frost');
+    const mat = new THREE.Matrix4();
+    m.getMatrixAt(0, mat);
+    return new THREE.Vector3().setFromMatrixScale(mat).x;
+  };
+  expect(projScale('gemtd_b111111')).toBeGreaterThan(projScale('gemtd_b1'));
+
+  // Chain lightning bounces from primary target to secondary creep via 'effect'.
+  const scene = new THREE.Scene();
+  const fx = createEffects(scene);
+  const bloodstone = { ...tower('gemtd_jixueshi'), name: 'gemtd_jixueshi' };
+  const creep2 = new THREE.Vector3(3.5, 0.5, 1.2);
+  fx.hit('attack', bloodstone, from, to, false);
+  fx.frame(0.02, false);
+  const beforeQuads = fx.strokeCount;
+  fx.hit('effect', bloodstone, from, creep2, false);
+  fx.frame(0.02, false);
+  expect(fx.strokeCount).toBeGreaterThan(beforeQuads);
+
+  // Chain frost bounces an icy orb that lands as a frost flake.
+  const frostScene = new THREE.Scene();
+  const frostFx = createEffects(frostScene);
+  const saber = { ...tower('gemtd_haibao'), name: 'gemtd_haibao' };
+  frostFx.hit('attack', saber, from, to, false);
+  frostFx.hit('effect', saber, from, creep2, false);
+  frostFx.frame(0.22, false);
+  expect(mesh(frostScene, 'combat-impacts-flake').count).toBe(1);
+
+  expect(attackOf('gemtd_zhenjiazhishi')).not.toBeNull();
+  expect(attackOf('gemtd_you238')?.[0]).toBe('shard');
+  expect(attackOf('gemtd_you235')?.[0]).toBe('line');
+});
+
 test('lightning strikes instantly; poison ticks puff; reduced motion skips travel', () => {
   const scene = new THREE.Scene();
   const fx = createEffects(scene);

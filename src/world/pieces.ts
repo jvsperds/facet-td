@@ -171,8 +171,19 @@ function shareCopy(template: THREE.Object3D) {
   return copy;
 }
 
+/** Compute the launch Y height of a tower's crystal/emitter from its bounding box. */
+export function towerMuzzleY(obj: THREE.Object3D): number {
+  obj.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(obj);
+  if (!Number.isFinite(box.max.y) || box.max.y <= box.min.y) return 1.2;
+  return Math.max(0.8, Math.min(1.9, box.max.y * 0.84));
+}
+
 /** Towers and pedals as placed on the board, seated and merged, by name and floor/turret. */
-const towerTemplates = new Map<string, { model: THREE.Object3D; paths: number[][] }>();
+const towerTemplates = new Map<
+  string,
+  { model: THREE.Object3D; paths: number[][]; muzzleY: number }
+>();
 
 /** Child indices from `root` down to `node`. */
 function pathTo(root: THREE.Object3D, node: THREE.Object3D) {
@@ -197,11 +208,13 @@ export function placedTower(name: string, floor: boolean) {
     const moving = createAimer(model).moving;
     for (const node of moving) node.userData.dynamic = true;
     mergeStatic(model, moving);
-    entry = { model, paths: moving.map((node) => pathTo(model, node)) };
+    const muzzleY = towerMuzzleY(model);
+    entry = { model, paths: moving.map((node) => pathTo(model, node)), muzzleY };
     towerTemplates.set(id, entry);
   }
-  const { model, paths } = entry;
+  const { model, paths, muzzleY } = entry;
   const copy = shareCopy(model);
+  copy.userData.muzzleY = muzzleY;
   const aimAt = model.userData.aimAt as ((x?: number, z?: number) => void) | undefined;
   if (aimAt && paths.length) {
     const pairs = paths.map((path) => [follow(model, path), follow(copy, path)] as const);
@@ -766,10 +779,12 @@ export function createPieces(
           if (!gem) continue;
           const start = toScene(gem.cell);
           const end = toScene(e);
+          const muzzleY =
+            (cells.get(key(gem.cell))?.obj.userData.muzzleY as number | undefined) ?? 1.2;
           effects.hit(
             e.via,
             tower(gem),
-            hitStart.set(start.x, 1.2, start.z),
+            hitStart.set(start.x, muzzleY, start.z),
             hitEnd.set(end.x, (previous?.height ?? 0.8) - 0.25, end.z),
             killed.has(e.to),
           );
