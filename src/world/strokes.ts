@@ -21,9 +21,17 @@ const fragmentShader = /* glsl */ `
 varying vec4 vColor;
 varying vec2 vSt;
 void main() {
-  float k = clamp(1.0 - length(vSt), 0.0, 1.0);
-  float glow = k * k * (2.0 - k);
-  gl_FragColor = vec4(vColor.rgb, vColor.a * glow);
+  vec2 a = abs(vSt);
+  // Diamond (L1) falloff: ribbons stay razor-edged prismatic beams; flares read as cut diamonds.
+  float diamond = clamp(1.0 - (a.x + a.y), 0.0, 1.0);
+  // Subtle 4-point crystal star glint on flares (when vSt.y != 0).
+  float starH = clamp(1.0 - a.y * 4.5, 0.0, 1.0) * clamp(1.0 - a.x, 0.0, 1.0);
+  float starV = clamp(1.0 - a.x * 4.5, 0.0, 1.0) * clamp(1.0 - a.y, 0.0, 1.0);
+  float star = max(starH, starV) * step(0.001, a.y) * 0.65;
+  float glow = max(diamond * diamond * (1.8 - 0.8 * diamond), star);
+  if (glow <= 0.005) discard;
+  vec3 col = mix(vColor.rgb, vec3(1.0), diamond * diamond * 0.35);
+  gl_FragColor = vec4(col, vColor.a * glow);
   #include <colorspace_fragment>
 }`;
 

@@ -155,7 +155,8 @@ test('strokes use indexed quads, GPU particles spawn on impact and hide under re
   // Impact burst fires once the frost projectile lands.
   fx.frame(0.15, false);
   expect(fx.particleCount).toBeGreaterThan(0);
-  const particlesMesh = scene.getObjectByName('combat-particles') as THREE.Points;
+  const particlesMesh = scene.getObjectByName('combat-particles') as THREE.Mesh;
+  expect(particlesMesh.geometry).toBeInstanceOf(THREE.InstancedBufferGeometry);
   expect(particlesMesh.visible).toBe(true);
   // Reduced motion hides particles immediately.
   fx.frame(0.01, true);

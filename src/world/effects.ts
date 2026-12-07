@@ -417,31 +417,105 @@ export type Tower = {
   name?: string;
 };
 
+/** Merge mixed indexed/non-indexed parts into one flat-shaded non-indexed crystal geometry. */
+function mergeFaceted(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const norm = parts.map((geo) => {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    g.deleteAttribute('uv');
+    g.computeVertexNormals();
+    return g;
+  });
+  return mergeGeometries(norm);
+}
+
 const shotGeometry: Record<Exclude<ShotStyle, 'bolt'>, () => THREE.BufferGeometry> = {
-  shard: () => new THREE.OctahedronGeometry(0.17),
-  frost: () => new THREE.ConeGeometry(0.1, 0.46, 6).rotateX(Math.PI / 2),
-  venom: () => new THREE.SphereGeometry(0.15, 10, 8),
-  heavy: () => new THREE.IcosahedronGeometry(0.25),
-  arrow: () => new THREE.BoxGeometry(0.06, 0.06, 0.56),
-  shred: () => new THREE.OctahedronGeometry(0.26).scale(1, 0.3, 1),
+  // Cut 4-sided bipyramid crystal spearhead pointing along +Z.
+  shard: () =>
+    mergeFaceted([
+      new THREE.ConeGeometry(0.14, 0.42, 4).rotateX(Math.PI / 2).translate(0, 0, 0.14),
+      new THREE.ConeGeometry(0.14, 0.22, 4).rotateX(-Math.PI / 2).translate(0, 0, -0.18),
+    ]),
+  // 6-faceted icicle lance with swept crystal tail fins.
+  frost: () =>
+    mergeFaceted([
+      new THREE.ConeGeometry(0.1, 0.56, 6).rotateX(Math.PI / 2).translate(0, 0, 0.08),
+      new THREE.ConeGeometry(0.16, 0.24, 4).rotateX(-Math.PI / 2).translate(0, 0, -0.18),
+    ]),
+  // Clustered 3-crystal toxic geode (no smooth spheres).
+  venom: () =>
+    mergeFaceted([
+      new THREE.OctahedronGeometry(0.16, 0).scale(0.9, 1.2, 0.9),
+      new THREE.ConeGeometry(0.08, 0.26, 4).rotateZ(0.65).translate(0.1, 0.06, 0.04),
+      new THREE.ConeGeometry(0.07, 0.22, 4)
+        .rotateZ(-0.7)
+        .rotateX(0.4)
+        .translate(-0.09, -0.04, -0.05),
+    ]),
+  // Jagged faceted magma boulder with protruding crystal spikes.
+  heavy: () =>
+    mergeFaceted([
+      new THREE.IcosahedronGeometry(0.22, 0),
+      new THREE.ConeGeometry(0.09, 0.28, 4).rotateZ(0.6).translate(0.14, 0.12, 0),
+      new THREE.ConeGeometry(0.08, 0.24, 4).rotateX(-0.7).translate(-0.1, 0.08, -0.12),
+      new THREE.ConeGeometry(0.08, 0.22, 4).rotateZ(-0.9).translate(-0.08, -0.12, 0.1),
+    ]),
+  // Chiseled crystal bolt with pointed tip and angular tail fletching.
+  arrow: () =>
+    mergeFaceted([
+      new THREE.ConeGeometry(0.065, 0.48, 4).rotateX(Math.PI / 2).translate(0, 0, 0.14),
+      new THREE.ConeGeometry(0.13, 0.2, 4).rotateX(-Math.PI / 2).translate(0, 0, -0.18),
+    ]),
+  // Spinning 4-blade crystal chakram / faceted saw-star.
+  shred: () =>
+    mergeFaceted([
+      new THREE.OctahedronGeometry(0.14, 0).scale(1, 0.35, 1),
+      ...[0, 1, 2, 3].map((i) =>
+        new THREE.ConeGeometry(0.07, 0.28, 4)
+          .rotateZ(-Math.PI / 2)
+          .translate(0.2, 0, 0)
+          .rotateY((i * Math.PI) / 2),
+      ),
+    ]),
 };
 const impactGeometry: Record<Exclude<ImpactStyle, 'none'>, () => THREE.BufferGeometry> = {
-  ring: () => new THREE.RingGeometry(0.7, 1, 16).rotateX(-Math.PI / 2),
-  // Six-spoke snowflake lying flat.
-  flake: () =>
-    mergeGeometries(
-      [0, 1, 2].map((i) => new THREE.BoxGeometry(1, 0.04, 0.12).rotateY((i * Math.PI) / 3)),
-    ),
-  puff: () => new THREE.IcosahedronGeometry(0.5, 1),
-  wave: () => new THREE.RingGeometry(0.92, 1, 40).rotateX(-Math.PI / 2),
-  // Four splinters pointing out from the hit.
-  shards: () =>
-    mergeGeometries(
-      [0, 1, 2, 3].map((i) =>
-        new THREE.ConeGeometry(0.12, 0.6, 4)
+  // Sharp hexagonal crystal shockwave with 6 faceted outer points.
+  ring: () =>
+    mergeFaceted([
+      new THREE.RingGeometry(0.66, 1, 6).rotateX(-Math.PI / 2),
+      ...[0, 1, 2, 3, 4, 5].map((i) =>
+        new THREE.ConeGeometry(0.12, 0.32, 3)
           .rotateZ(-Math.PI / 2)
-          .translate(0.45, 0, 0)
-          .rotateY((i * Math.PI) / 2 + Math.PI / 4),
+          .translate(1.06, 0, 0)
+          .rotateY((i * Math.PI) / 3),
+      ),
+    ]),
+  // Six-spoke crystal snowflake lying flat with faceted center prism.
+  flake: () =>
+    mergeFaceted([
+      ...[0, 1, 2].map((i) => new THREE.BoxGeometry(1.1, 0.05, 0.11).rotateY((i * Math.PI) / 3)),
+      new THREE.OctahedronGeometry(0.22, 0).scale(1, 0.35, 1),
+    ]),
+  // Expanding cluster of 4 angled faceted venom crystal spores.
+  puff: () =>
+    mergeFaceted(
+      [0, 1, 2, 3].map((i) =>
+        new THREE.OctahedronGeometry(0.2, 0)
+          .scale(0.8, 1.35, 0.8)
+          .rotateZ(0.45)
+          .translate(0.28, 0.08 * (i % 2), 0)
+          .rotateY((i * Math.PI) / 2 + 0.35),
+      ),
+    ),
+  // Octagonal ground shockwave matching the board's octagonal tower plinths.
+  wave: () => new THREE.RingGeometry(0.88, 1, 8).rotateX(-Math.PI / 2),
+  // Six sharp crystal splinters bursting outward from the hit.
+  shards: () =>
+    mergeFaceted(
+      [0, 1, 2, 3, 4, 5].map((i) =>
+        new THREE.ConeGeometry(0.11, 0.62, 4)
+          .rotateZ(-Math.PI / 2)
+          .translate(0.46, 0, 0)
+          .rotateY((i * Math.PI) / 3 + Math.PI / 6),
       ),
     ),
 };
@@ -595,7 +669,11 @@ export function createEffects(scene: THREE.Scene) {
       style,
       instanced(
         make(),
-        new THREE.MeshBasicMaterial(),
+        new THREE.MeshStandardMaterial({
+          flatShading: true,
+          roughness: 0.24,
+          metalness: 0.14,
+        }),
         style === 'shard' ? 'combat-projectiles' : `combat-projectiles-${style}`,
       ),
     ]),
@@ -1370,13 +1448,18 @@ export function createEffects(scene: THREE.Scene) {
     );
     switch (f.style ?? f.shot) {
       case 'orb':
-        strokes.dot(pose.position, 0.46 * qs, f.color, 0.7);
-        strokes.dot(pose.position, 0.13 * qs, WHITE, 0.95);
+        // Spinning 3D faceted crystal core + sharp diamond star glint (never a flat blurry circle).
+        pose.rotation.set(f.age * 7, f.age * 11, f.age * 5);
+        pose.scale.setScalar(1.05 * qs);
+        put(shots.heavy, f.color);
+        strokes.dot(pose.position, 0.34 * qs, f.color, 0.6);
+        strokes.dot(pose.position, 0.16 * qs, WHITE, 0.9);
         return;
       case 'glob':
-        pose.scale.setScalar(1.25 * qs);
+        pose.rotation.set(f.age * 6, f.age * 9, 0);
+        pose.scale.setScalar(1.2 * qs);
         put(shots.venom, f.color);
-        strokes.dot(pose.position, 0.36 * qs, f.color, 0.45);
+        strokes.dot(pose.position, 0.26 * qs, f.color, 0.45);
         return;
       case 'frost':
         pose.lookAt(look.copy(f.end));
@@ -1391,29 +1474,28 @@ export function createEffects(scene: THREE.Scene) {
       case 'heavy':
         pose.rotation.set(f.age * 8, f.age * 12, 0);
         pose.scale.setScalar(qs);
-        strokes.dot(pose.position, 0.34 * qs, f.color, 0.65);
-        strokes.dot(pose.position, 0.12 * qs, WHITE, 0.85);
+        strokes.dot(pose.position, 0.3 * qs, f.color, 0.6);
+        strokes.dot(pose.position, 0.14 * qs, WHITE, 0.85);
         break;
       case 'venom':
+        pose.rotation.set(f.age * 5, f.age * 8, 0);
         pose.scale.setScalar(qs);
-        strokes.dot(pose.position, 0.28 * qs, f.color, 0.5);
+        strokes.dot(pose.position, 0.22 * qs, f.color, 0.45);
         break;
       default:
         if (f.style === 'shard' || f.gemFamily === 'q') {
-          // Cut shard or Aquamarine hydro-needle flies point first, with a crisp glint.
+          // Cut crystal spearhead flies point first along +Z, with a diamond glint.
           pose.lookAt(look.copy(f.end));
-          pose.rotateX(Math.PI / 2);
-          pose.scale.set(0.8 * qs, 1.75 * qs, 0.8 * qs);
-          strokes.dot(pose.position, (0.1 + 0.06 * Math.sin(f.age * 60)) * qs, WHITE, 0.9);
+          pose.scale.set(0.95 * qs, 0.95 * qs, 1.35 * qs);
+          strokes.dot(pose.position, (0.14 + 0.05 * Math.sin(f.age * 60)) * qs, WHITE, 0.9);
         } else if (f.gemFamily === 'd') {
-          // Diamond: crisp high-contrast prism with bright white specular flare.
+          // Diamond: crisp high-contrast crystal spearhead with bright 4-point star flare.
           pose.lookAt(look.copy(f.end));
-          pose.rotateX(Math.PI / 2);
-          pose.scale.set(1.05 * qs, 1.45 * qs, 1.05 * qs);
+          pose.scale.set(1.1 * qs, 1.1 * qs, 1.3 * qs);
           strokes.dot(pose.position, 0.24 * qs, f.core ?? WHITE, 0.85);
-          strokes.dot(pose.position, 0.12 * qs, WHITE, 1);
+          strokes.dot(pose.position, 0.14 * qs, WHITE, 1);
         } else {
-          pose.rotation.set(0, f.age * (f.shot === 'shred' ? 40 : 12), 0);
+          pose.rotation.set(0, f.age * (f.shot === 'shred' ? 36 : 12), 0);
           pose.scale.setScalar(qs);
           if (f.shot === 'shred') strokes.dot(pose.position, 0.2 * qs, f.color, 0.5);
         }
