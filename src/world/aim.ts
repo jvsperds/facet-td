@@ -62,11 +62,24 @@ export function createAimer(tower: THREE.Object3D) {
     get parts() {
       return movers.length;
     },
-    /** Ease toward aiming at board point (x, z), or toward rest without one. */
+    /** Ease toward aiming at board point (x, z); without a target, hold the last yaw and relax lean. */
     update(x: number | undefined, z: number | undefined, dt: number, snap = false) {
       if (!aimAt || !movers.length) return;
-      if (x === undefined) aimAt();
-      else aimAt(x, z);
+      if (x === undefined) {
+        aimAt();
+        for (const m of movers) {
+          if (m.lean) {
+            const goalZ = m.node.rotation.z;
+            m.shownZ = snap
+              ? goalZ
+              : m.shownZ + (goalZ - m.shownZ) * (1 - Math.exp(-LEAN_RATE * dt));
+            m.node.rotation.z = m.shownZ;
+          }
+          if (m.yaw) m.node.rotation.y = m.shownY;
+        }
+        return;
+      }
+      aimAt(x, z);
       for (const m of movers) {
         const goalY = m.node.rotation.y;
         const goalZ = m.node.rotation.z;
