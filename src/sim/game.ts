@@ -372,6 +372,10 @@ export class Game {
   private towerState(g: Gem, state: string) {
     return this.allyFields(g).some((a) => a.states.includes(state));
   }
+  /** Whether a creep is currently visible (not stealthed, or revealed by a True Sight tower). */
+  isCreepVisible(c: Creep) {
+    return this.visible(c);
+  }
   private visible(c: Creep) {
     return (
       !this.enemySkills(c).includes('riki_permanent_invisibility') ||

@@ -42,6 +42,8 @@ type Piece = { sig: string | number; obj: THREE.Object3D };
 type CreepView = {
   obj: THREE.Object3D;
   skin: number;
+  /** True when the creep has permanent invisibility and is outside every True Sight tower's range. */
+  stealth: boolean;
   /** Health share for the bar. */
   ratio: number;
   prev: { x: number; y: number };
@@ -350,6 +352,7 @@ export function createPieces(
   const rebuildCreeps = () => {
     creepBatch.dispose();
     creepBatch = createInstanceBatch([...creeps.values()].map((creep) => creep.obj));
+    creepBatch.group.name = 'creep-instances';
     scene.add(creepBatch.group);
   };
   const effects = createEffects(scene);
@@ -387,6 +390,14 @@ export function createPieces(
       grayMaterials.set(m, g);
     }
     return g;
+  };
+  const applyCreepStealth = (obj: THREE.Object3D, stealth: boolean) => {
+    obj.traverse((o) => {
+      if (!(o instanceof THREE.Mesh) || Array.isArray(o.material)) return;
+      o.userData.solid ??= o.material;
+      const solid = o.userData.solid as THREE.Material;
+      o.material = stealth ? fadedOf(solid) : solid;
+    });
   };
   const applyTowerMaterials = () => {
     for (const [k, { obj }] of cells)
@@ -627,11 +638,14 @@ export function createPieces(
         v = undefined;
         changed = true;
       }
+      const stealth = !game.isCreepVisible(c);
       if (!v) {
         const obj = creepModel(c.name, c.fly, c.boss, c.elite, skin);
+        if (stealth) applyCreepStealth(obj, true);
         v = {
           obj,
           skin,
+          stealth,
           ratio: 1,
           prev: { x: c.x, y: c.y },
           cur: { x: c.x, y: c.y },
@@ -641,6 +655,10 @@ export function createPieces(
           off: { x: 0, y: 0 },
         };
         creeps.set(c.id, v);
+        changed = true;
+      } else if (v.stealth !== stealth) {
+        v.stealth = stealth;
+        applyCreepStealth(v.obj, stealth);
         changed = true;
       }
       v.prev = v.cur;

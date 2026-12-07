@@ -297,3 +297,57 @@ test('placed towers are copies of one cached model that still aim on their own',
   aimB.update(-5 + 10, 0, 1, true);
   heads(a).forEach((y, i) => expect(y).toBeCloseTo(heads(b)[i], 5));
 });
+
+test('invisible creeps render translucent outside true sight and 100% opaque in opal range', () => {
+  const sim = new Sim(loadData('classic'), 1);
+  const { game } = sim;
+  const scene = new THREE.Scene();
+  const pieces = createPieces(scene, game);
+  const creep = {
+    id: 42,
+    name: 'gemtd_mengzhu',
+    hp: 50,
+    maxHp: 50,
+    armor: 0,
+    speed: 3,
+    x: 20,
+    y: 20,
+    step: 0,
+    fly: false,
+    boss: false,
+    damage: 1,
+    skills: ['riki_permanent_invisibility'],
+  };
+  game.creeps = [creep];
+  pieces.afterStep();
+
+  const creepMaterials = () => {
+    const mats: THREE.Material[] = [];
+    const group = scene.getObjectByName('creep-instances');
+    group?.traverse((o) => {
+      if (o instanceof THREE.InstancedMesh && !Array.isArray(o.material)) {
+        mats.push(o.material);
+      }
+    });
+    return mats;
+  };
+
+  // Outside any True Sight tower: every creep mesh material is translucent.
+  const stealthed = creepMaterials();
+  expect(stealthed.length).toBeGreaterThan(0);
+  expect(stealthed.every((m) => m.transparent && m.opacity < 0.5)).toBe(true);
+
+  // Place an Opal (tower_true_sight) within range: creep turns 100% opaque.
+  game.gems = [{ id: 1, name: 'gemtd_e1', cell: { x: 20, y: 22 }, cooldown: 0, target: null }];
+  pieces.afterStep();
+  const revealed = creepMaterials();
+  expect(revealed.some((m) => !m.transparent && m.opacity === 1)).toBe(true);
+
+  // Move the creep out of Opal's True Sight range: translucent again.
+  creep.x = 3;
+  creep.y = 3;
+  pieces.afterStep();
+  const hiddenAgain = creepMaterials();
+  expect(hiddenAgain.length).toBeGreaterThan(0);
+  expect(hiddenAgain.every((m) => m.transparent && m.opacity < 0.5)).toBe(true);
+});
