@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import type { Board, Cell } from '../sim/board';
-import { MVP_CAP, MVP_STEP, TICK_HZ, type Game } from '../sim/game';
+import { TICK_HZ, type Game } from '../sim/game';
 import { createEnvironment } from './environment';
-import { createMvpBanner } from './mvp-banner';
+import { createMvpBanner, type MvpBanner } from './mvp-banner';
 import { createPieces } from './pieces';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { TURRET_TOP, WALL_TOP } from './walls';
@@ -357,11 +357,37 @@ export function createWorld(board: Board, game: Game) {
   const betterRings = glowRing('#6FB7FF');
   const draftRings = glowRing('#6FE6A8');
   const ringPose = new THREE.Matrix4();
-  // The last wave's MVP: a flowing 3D faceted war-banner planted on the tower's turret corner.
-  // Crimson while building stacks; gleaming royal gold at full stack (level 10 / MVP_CAP).
-  const mvpBanner = createMvpBanner();
-  mvpBanner.group.visible = false;
-  scene.add(mvpBanner.group);
+  // Persistent 3D flowing MVP war-banners: every tower with MVP stacks (>= 1) keeps its own flag
+  // with Roman numeral I..IX, upgrading to the Royal Gold Grand Banner at full stack (X).
+  const mvpGroup = new THREE.Group();
+  mvpGroup.name = 'mvp-banners';
+  scene.add(mvpGroup);
+  const mvpBanners = new Map<number, MvpBanner>();
+  function syncMvpBanners() {
+    const active = new Set<number>();
+    for (const g of game.gems) {
+      const level = g.level ?? 0;
+      if (level < 1) continue;
+      active.add(g.id);
+      let banner = mvpBanners.get(g.id);
+      if (!banner) {
+        banner = createMvpBanner(level);
+        mvpBanners.set(g.id, banner);
+        mvpGroup.add(banner.group);
+      } else {
+        banner.setLevel(level);
+      }
+      const { x, z } = toScene(g.cell);
+      banner.group.position.set(x, TURRET_TOP, z);
+    }
+    for (const [id, banner] of mvpBanners) {
+      if (!active.has(id)) {
+        mvpGroup.remove(banner.group);
+        mvpBanners.delete(id);
+      }
+    }
+  }
+  syncMvpBanners();
   // Maze guide (guides.ts): a flat gold tile on every cell the chosen guide wants filled.
   const mazeGuide = new THREE.InstancedMesh(
     new THREE.PlaneGeometry(0.9, 0.9).rotateX(-Math.PI / 2),
@@ -616,7 +642,7 @@ export function createWorld(board: Board, game: Game) {
     (combineRings.material as THREE.MeshBasicMaterial).opacity = breath;
     (betterRings.material as THREE.MeshBasicMaterial).opacity = breath * 0.8;
     (draftRings.material as THREE.MeshBasicMaterial).opacity = breath * 0.85;
-    if (mvpBanner.group.visible) mvpBanner.frame(now / 1000, reducedMotion.matches);
+    for (const banner of mvpBanners.values()) banner.frame(now / 1000, reducedMotion.matches);
     const marked =
       markedCreep === null ? undefined : pieces.creepPoints().find((p) => p.id === markedCreep);
     creepRing.visible = !!marked;
@@ -661,6 +687,7 @@ export function createWorld(board: Board, game: Game) {
     /** Call after every sim tick so pieces follow the sim. */
     afterStep() {
       pieces.afterStep();
+      syncMvpBanners();
       const leaked = game.events.reduce((sum, e) => sum + (e.type === 'leak' ? e.damage : 0), 0);
       const hpRatio = game.castleHp / CASTLE_MAX_HP;
       cave.castle(hpRatio, leaked);
@@ -752,13 +779,11 @@ export function createWorld(board: Board, game: Game) {
     setDimmedTowers(cells: Cell[]) {
       pieces.setDimmed(cells);
     },
-    /** Plant a flowing 3D MVP banner on the tower (gold at full stack), or hide it. */
-    setMvp(cell: Cell | null, level = 1) {
-      mvpBanner.group.visible = cell !== null;
-      if (!cell) return;
-      mvpBanner.setMaxed(level * MVP_STEP >= MVP_CAP);
-      const { x, z } = toScene(cell);
-      mvpBanner.group.position.set(x, TURRET_TOP, z);
+    /** Sync persistent MVP banners for every tower with MVP stacks. */
+    setMvp(_cell: Cell | null, _level = 1) {
+      void _cell;
+      void _level;
+      syncMvpBanners();
     },
     /** Mark a maze guide's cells, or clear it with an empty list. */
     setMazeGuide(cells: readonly Cell[], clear: readonly (Cell & { tower?: boolean })[] = []) {

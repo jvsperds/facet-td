@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { loadData } from '../src/data';
 import { Sim } from '../src/sim/sim';
 import { createAimer } from '../src/world/aim';
-import { createMvpBanner } from '../src/world/mvp-banner';
+import { createMvpBanner, romanNumeral } from '../src/world/mvp-banner';
 import { createPieces, placedTower, towerModel } from '../src/world/pieces';
 import { creepModel } from '../src/world/creep-model';
 
@@ -430,17 +430,18 @@ test('debuffed creeps tint by status and show orbiting crystal pips for stacked 
   expect(hasInstanceTint).toBe(true);
 });
 
-test('3D MVP banner builds flowing cloth geometry and switches to gold at full stack', () => {
-  const banner = createMvpBanner();
+test('3D MVP banner formats Roman numerals I..X and upgrades to Royal flag at full stack', () => {
+  expect([1, 4, 5, 9, 10].map(romanNumeral)).toEqual(['I', 'IV', 'V', 'IX', 'X']);
+  const banner = createMvpBanner(1);
   expect(banner.group.name).toBe('mvp-banner');
+  expect(banner.level).toBe(1);
   expect(banner.maxed).toBe(false);
-  let meshes = 0;
-  banner.group.traverse((o) => {
-    if (o instanceof THREE.Mesh) meshes++;
-  });
-  expect(meshes).toBeGreaterThanOrEqual(4);
+  banner.setLevel(5);
+  expect(banner.level).toBe(5);
+  expect(banner.maxed).toBe(false);
   banner.frame(1.5, false);
-  banner.setMaxed(true);
+  banner.setLevel(10);
+  expect(banner.level).toBe(10);
   expect(banner.maxed).toBe(true);
   banner.frame(2.0, true);
 });

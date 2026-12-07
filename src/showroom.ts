@@ -604,7 +604,8 @@ export function mountShowroom(data: GameData) {
   let vAttackStage = false;
   let vAutoFire = false;
   let vShowAura = false;
-  let vMvpMode: 0 | 1 | 2 = 0; // 0: off, 1: crimson, 2: gold max
+  const MVP_PREVIEW_LEVELS = [0, 1, 5, 9, 10] as const;
+  let vMvpIdx = 0;
   let vLowQ = false;
   let vReduced = false;
   let vDummyMode: DummyMode = 'ground';
@@ -998,8 +999,9 @@ export function mountShowroom(data: GameData) {
       vMvpBanner.group.visible = false;
       if (vAttackStage) setAttackStage(false);
     } else {
-      vMvpBanner.group.visible = vMvpMode > 0;
-      if (vMvpMode > 0) vMvpBanner.setMaxed(vMvpMode === 2);
+      const mvpLevel = MVP_PREVIEW_LEVELS[vMvpIdx];
+      vMvpBanner.group.visible = mvpLevel > 0;
+      if (mvpLevel > 0) vMvpBanner.setLevel(mvpLevel);
       if (vAttackStage) {
         vEffects.clear();
         pendingDots = [];
@@ -1170,13 +1172,20 @@ export function mountShowroom(data: GameData) {
     drawViewer();
   };
   mvpBtn.onclick = () => {
-    vMvpMode = ((vMvpMode + 1) % 3) as 0 | 1 | 2;
-    mvpBtn.classList.toggle('active', vMvpMode > 0);
-    mvpBtn.textContent =
-      vMvpMode === 2 ? 'MVP: Gold' : vMvpMode === 1 ? 'MVP: Crimson' : 'MVP Banner';
-    vMvpBanner.group.visible = vMvpMode > 0;
-    if (vMvpMode > 0) {
-      vMvpBanner.setMaxed(vMvpMode === 2);
+    vMvpIdx = (vMvpIdx + 1) % MVP_PREVIEW_LEVELS.length;
+    const lvl = MVP_PREVIEW_LEVELS[vMvpIdx];
+    const labels: Record<number, string> = {
+      0: 'MVP Banner',
+      1: 'MVP: I',
+      5: 'MVP: V',
+      9: 'MVP: IX',
+      10: 'MVP: X (Royal)',
+    };
+    mvpBtn.classList.toggle('active', lvl > 0);
+    mvpBtn.textContent = labels[lvl];
+    vMvpBanner.group.visible = lvl > 0;
+    if (lvl > 0) {
+      vMvpBanner.setLevel(lvl);
       if (!vAttackStage) setAttackStage(true);
     }
     drawViewer();
