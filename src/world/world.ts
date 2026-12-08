@@ -156,7 +156,8 @@ export function createWorld(board: Board, game: Game) {
     sun.color.copy(sunCritical).lerp(sunHealthy, t);
     (scene.background as THREE.Color).copy(bgCritical).lerp(bgHealthy, t);
     if (typeof document !== 'undefined') {
-      document.documentElement.dataset.mood = t <= 0.25 ? 'critical' : t <= 0.6 ? 'warning' : 'healthy';
+      document.documentElement.dataset.mood =
+        t <= 0.25 ? 'critical' : t <= 0.6 ? 'warning' : 'healthy';
     }
   };
   applyMood(game.castleHp / CASTLE_MAX_HP);
@@ -172,6 +173,7 @@ export function createWorld(board: Board, game: Game) {
     sharpest = Math.min(devicePixelRatio, TIERS[tier].maxPixelRatio);
     pixelRatio = Math.min(pixelRatio, sharpest);
     renderer.setPixelRatio(pixelRatio);
+    pieces.setQuality(tier);
     const size = TIERS[tier].shadow;
     if (sun.shadow.mapSize.x !== size) {
       sun.shadow.mapSize.set(size, size);
@@ -229,6 +231,7 @@ export function createWorld(board: Board, game: Game) {
 
   // Stones, towers and creeps follow the sim (pieces.ts).
   const pieces = createPieces(scene, game, cave.tunnel, cave.castleGate);
+  pieces.setQuality(tier);
   const route = new THREE.Line(
     new THREE.BufferGeometry(),
     new THREE.LineBasicMaterial({ color: '#164FAD', depthTest: false }),

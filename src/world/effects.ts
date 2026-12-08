@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { TowerAbility } from '../sim/abilities';
 import { BOARD_SIZE } from '../sim/board';
 import type { HitVia } from '../sim/game';
+import { createParticlePool, type ParticlePreset } from './particles';
 import { createStrokes } from './strokes';
 import { toCell } from './view';
 
@@ -391,6 +392,8 @@ type Effect = {
   /** The bright inner colour of a styled attack. */
   core?: THREE.Color;
   impact: ImpactStyle;
+  burst: ParticlePreset | null;
+  burstDone: boolean;
   start: THREE.Vector3;
   end: THREE.Vector3;
   color: THREE.Color;
@@ -442,9 +445,86 @@ function instanced(geometry: THREE.BufferGeometry, material: THREE.Material, nam
   const mesh = new THREE.InstancedMesh(geometry, material, MAX_EFFECTS);
   mesh.name = name;
   mesh.count = 0;
+  mesh.visible = false;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false; // instances move independently of the mesh origin
   return mesh;
+}
+
+const fieldMoteVertexShader = /* glsl */ `
+attribute vec3 aColor;
+attribute vec4 aMotion; // x: phase, y: height, z: period, w: sway
+uniform float uTime;
+uniform float uPixelRatio;
+varying vec3 vColor;
+varying float vAlpha;
+
+void main() {
+  float cycle = fract(uTime / (aMotion.z * 3.0) + aMotion.x);
+  float t = cycle * 3.0;
+  if (t > 1.0) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    vAlpha = 0.0;
+    vColor = vec3(0.0);
+    return;
+  }
+  float sway = sin((t + aMotion.x) * 6.2831853) * aMotion.w;
+  vec3 pos = vec3(position.x + sway, position.y + t * aMotion.y, position.z);
+  vColor = aColor;
+  vAlpha = 0.35 * sin(t * 3.14159265);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+  gl_PointSize = max(1.5, 2.0 * uPixelRatio);
+}`;
+
+const fieldMoteFragmentShader = /* glsl */ `
+varying vec3 vColor;
+varying float vAlpha;
+
+void main() {
+  if (vAlpha <= 0.005) discard;
+  gl_FragColor = vec4(vColor, vAlpha);
+  #include <colorspace_fragment>
+}`;
+
+const colorCache = new Map<string, THREE.Color>();
+function cachedColor(hex: string) {
+  let c = colorCache.get(hex);
+  if (!c) {
+    c = new THREE.Color(hex);
+    colorCache.set(hex, c);
+  }
+  return c;
+}
+
+function burstForShot(style: ShotStyle): ParticlePreset {
+  switch (style) {
+    case 'frost':
+      return 'frost';
+    case 'venom':
+      return 'venom';
+    case 'heavy':
+      return 'ember';
+    case 'shred':
+      return 'splinter';
+    case 'bolt':
+      return 'spark';
+    default:
+      return 'splinter';
+  }
+}
+
+function burstForAttack(kind: AttackStyle): ParticlePreset {
+  switch (kind) {
+    case 'glob':
+      return 'venom';
+    case 'orb':
+      return 'ember';
+    case 'shard':
+      return 'splinter';
+    default:
+      return 'spark';
+  }
 }
 
 export function createEffects(scene: THREE.Scene) {
@@ -477,10 +557,19 @@ export function createEffects(scene: THREE.Scene) {
     ]),
   ) as Record<Exclude<ImpactStyle, 'none'>, THREE.InstancedMesh>;
   impacts.wave.renderOrder = 2;
-  for (const mesh of [...Object.values(shots), ...Object.values(impacts)]) scene.add(mesh);
+  const allInstanced = [...Object.values(shots), ...Object.values(impacts)];
+  const meshIndex = new Map<THREE.InstancedMesh, number>(allInstanced.map((m, i) => [m, i]));
+  const meshCounts = new Int32Array(allInstanced.length);
+  const prevMeshCounts = new Int32Array(allInstanced.length);
+  for (const mesh of allInstanced) scene.add(mesh);
 
-  // Beams, bolts, trails and flares: glow ribbons in one buffer.
+  // Beams, bolts, trails and flares: glow ribbons in one indexed buffer.
   const strokes = createStrokes(scene);
+  // GPU-animated impact, muzzle and DoT sparks in one draw call.
+  const particles = createParticlePool(scene);
+  let maxEffects = MAX_EFFECTS;
+  let fingerSegments = 18;
+  let lagunaSegments = 10;
 
   // Aura rings: a faint fill, a rim and a travelling pulse per ring, all instanced by family
   // (three draws per family in use), rebuilt when the towers change.
@@ -612,18 +701,25 @@ export function createEffects(scene: THREE.Scene) {
   const turn = new THREE.Quaternion();
   const motePositions = new Float32Array(MAX_FIELD_MOTES * 3);
   const moteColors = new Float32Array(MAX_FIELD_MOTES * 3);
+  const moteMotion = new Float32Array(MAX_FIELD_MOTES * 4);
   const moteGeometry = new THREE.BufferGeometry();
   moteGeometry.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
-  moteGeometry.setAttribute('color', new THREE.BufferAttribute(moteColors, 3));
+  moteGeometry.setAttribute('aColor', new THREE.BufferAttribute(moteColors, 3));
+  moteGeometry.setAttribute('aMotion', new THREE.BufferAttribute(moteMotion, 4));
   moteGeometry.setDrawRange(0, 0);
+  const moteUniforms = {
+    uTime: { value: 0 },
+    uPixelRatio: {
+      value: typeof devicePixelRatio === 'number' ? Math.min(devicePixelRatio, 2) : 1,
+    },
+  };
   const fieldMotes = new THREE.Points(
     moteGeometry,
-    new THREE.PointsMaterial({
-      size: 2,
-      sizeAttenuation: false,
-      vertexColors: true,
+    new THREE.ShaderMaterial({
+      vertexShader: fieldMoteVertexShader,
+      fragmentShader: fieldMoteFragmentShader,
+      uniforms: moteUniforms,
       transparent: true,
-      opacity: 0.35,
       depthWrite: false,
     }),
   );
@@ -632,7 +728,7 @@ export function createEffects(scene: THREE.Scene) {
   fieldMotes.renderOrder = 2;
   fieldMotes.visible = false;
   fieldGroup.add(fieldMotes);
-  let motes: { x: number; z: number; phase: number; family: GroundFamily }[] = [];
+  let moteCount = 0;
   let fieldPulses: {
     id: string;
     x: number;
@@ -654,9 +750,11 @@ export function createEffects(scene: THREE.Scene) {
   );
   fieldPulse.name = 'field-pulse';
   fieldPulse.count = 0;
+  fieldPulse.visible = false;
   fieldPulse.renderOrder = 2;
   fieldPulse.frustumCulled = false;
   fieldGroup.add(fieldPulse);
+  let prevFieldPulses = 0;
   const pulseColor = new THREE.Color();
   let auras: {
     x: number;
@@ -675,19 +773,37 @@ export function createEffects(scene: THREE.Scene) {
 
   const pose = new THREE.Object3D();
   const look = new THREE.Vector3();
+  const pairPts: THREE.Vector3[] = [new THREE.Vector3(), new THREE.Vector3()];
+  const trailPts: THREE.Vector3[] = Array.from({ length: 5 }, () => new THREE.Vector3());
+  const jaggedPts: THREE.Vector3[] = Array.from({ length: 12 }, () => new THREE.Vector3());
+  const forkPts: THREE.Vector3[] = Array.from({ length: 6 }, () => new THREE.Vector3());
+  const fingerPts: THREE.Vector3[] = Array.from({ length: 20 }, () => new THREE.Vector3());
   let seed = 0;
   /** When each tower last drew an attack (effect clock). */
   const lastDrawn = new Map<number, number>();
+  let overwriteIdx = 0;
 
-  function push(e: Omit<Effect, 'age' | 'seed'>) {
-    if (effects.length === MAX_EFFECTS) effects.shift();
-    effects.push({ ...e, age: 0, seed: seed++ });
+  function push(e: Omit<Effect, 'age' | 'seed' | 'burstDone'>) {
+    const entry: Effect = {
+      ...e,
+      start: e.start.clone(),
+      end: e.end.clone(),
+      age: 0,
+      seed: seed++,
+      burstDone: false,
+    };
+    if (effects.length >= maxEffects) {
+      effects[overwriteIdx % maxEffects] = entry;
+      overwriteIdx = (overwriteIdx + 1) % maxEffects;
+    } else {
+      effects.push(entry);
+    }
   }
 
   return {
     /** One damage event: `start` is the tower head, `end` the creep's hit point. */
     hit(via: HitVia, tower: Tower, start: THREE.Vector3, end: THREE.Vector3, lethal: boolean) {
-      const color = new THREE.Color(tower.color);
+      const baseColor = cachedColor(tower.color);
       const style = shotStyle(tower.abilities);
       if (via === 'attack' || via === 'split') {
         // A volley in the same tick counts as one attack.
@@ -697,14 +813,26 @@ export function createEffects(scene: THREE.Scene) {
         if (drawn) lastDrawn.set(tower.id, clock);
         if (drawn && attack) {
           const [kind, hex] = attack;
-          const tint = new THREE.Color(hex);
+          const tint = cachedColor(hex);
           const projectile = PROJECTILE.has(kind);
+          const preset = burstForAttack(kind);
+          particles.burst(start, tint, 'muzzle', 3, 0.85);
+          if (!projectile) {
+            particles.burst(
+              end,
+              tint,
+              preset,
+              kind === 'laguna' || kind === 'finger' ? 14 : 7,
+              lethal ? 1.35 : 1,
+            );
+          }
           push({
             shot: null,
             style: kind,
             core: tint.clone().lerp(WHITE, 0.55),
             // Projectiles fly for most of their life, then pop as a ring on the creep.
             impact: projectile ? 'ring' : 'none',
+            burst: projectile ? preset : null,
             start,
             end,
             color: tint,
@@ -715,6 +843,7 @@ export function createEffects(scene: THREE.Scene) {
             push({
               shot: null,
               impact: 'ring',
+              burst: null,
               start: end,
               end,
               color: tint,
@@ -722,11 +851,15 @@ export function createEffects(scene: THREE.Scene) {
               size: 1.5,
             });
         } else if (drawn) {
+          const color = baseColor.clone();
           if (style === 'frost') color.lerp(FROST_TINT, 0.35);
           if (style === 'bolt') color.lerp(BOLT_TINT, 0.7);
+          const preset = burstForShot(style);
+          if (style === 'bolt') particles.burst(end, color, 'spark', 8, lethal ? 1.3 : 1);
           push({
             shot: style,
             impact: IMPACT_OF[style],
+            burst: style === 'bolt' ? null : preset,
             start,
             end,
             color,
@@ -740,16 +873,38 @@ export function createEffects(scene: THREE.Scene) {
           push({
             shot: null,
             impact: 'wave',
+            burst: null,
             start: end,
             end: new THREE.Vector3(end.x, 0.04, end.z),
-            color,
+            color: baseColor,
             travel: TRAVEL.heavy,
             size: splash,
           });
-      } else if (via === 'dot')
-        push({ shot: null, impact: 'puff', start: end, end, color, travel: 0, size: 0.45 });
-      else if (via === 'effect')
-        push({ shot: null, impact: 'ring', start: end, end, color, travel: 0, size: 0.6 });
+      } else if (via === 'dot') {
+        particles.burst(end, baseColor, 'venom', 4, 0.7);
+        push({
+          shot: null,
+          impact: 'puff',
+          burst: null,
+          start: end,
+          end,
+          color: baseColor,
+          travel: 0,
+          size: 0.45,
+        });
+      } else if (via === 'effect') {
+        particles.burst(end, baseColor, 'spark', 5, 0.8);
+        push({
+          shot: null,
+          impact: 'ring',
+          burst: null,
+          start: end,
+          end,
+          color: baseColor,
+          travel: 0,
+          size: 0.6,
+        });
+      }
       // Splash victims are covered by the shockwave.
     },
 
@@ -803,7 +958,7 @@ export function createEffects(scene: THREE.Scene) {
         frost: { tiles: 0, edge: 0, glaze: 0, turret: 0 },
         shred: { tiles: 0, edge: 0, glaze: 0, turret: 0 },
       };
-      motes = [];
+      moteCount = 0;
       let rnd = 1;
       const random = () => ((rnd = (rnd * 16807) % 2147483647) - 1) / 2147483646;
       // Ground tint: half-cell tiles inside the circle, so the field's edge reads round.
@@ -850,34 +1005,44 @@ export function createEffects(scene: THREE.Scene) {
             tile.family === 'burn' ? BURN_BAND[tile.level - 1] : tint,
           );
         }
-        // Ambient only: about one cell in ten per level sends a mote.
+        // Ambient only: about one cell in ten per level sends a mote (animated on GPU).
         if (
           random() < (tile.family === 'burn' ? 0.04 : 0.1) * tile.level &&
-          motes.length < MAX_FIELD_MOTES
-        )
-          motes.push({
-            x: tile.x + (random() - 0.5) * 0.8,
-            z: tile.z + (random() - 0.5) * 0.8,
-            phase: random(),
-            family: tile.family,
-          });
+          moteCount < MAX_FIELD_MOTES
+        ) {
+          const i = moteCount++;
+          const [height, period] = MOTE_MOTION[tile.family];
+          motePositions[i * 3] = tile.x + (random() - 0.5) * 0.8;
+          motePositions[i * 3 + 1] = 0.05;
+          motePositions[i * 3 + 2] = tile.z + (random() - 0.5) * 0.8;
+          MOTE_COLOR[tile.family].toArray(moteColors, i * 3);
+          moteMotion[i * 4] = random();
+          moteMotion[i * 4 + 1] = height;
+          moteMotion[i * 4 + 2] = period;
+          moteMotion[i * 4 + 3] = tile.family === 'frost' ? 0.08 : 0;
+        }
       }
       for (const f of GROUND)
         for (const part of ['tiles', 'edge', 'glaze', 'turret'] as const) {
           const mesh = fieldLayers[f][part];
           mesh.count = placed[f][part];
           mesh.visible = mesh.count > 0;
-          mesh.instanceMatrix.needsUpdate = true;
-          if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+          if (mesh.count > 0) {
+            mesh.instanceMatrix.needsUpdate = true;
+            if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+          }
         }
-      motes.forEach((m, i) => MOTE_COLOR[m.family].toArray(moteColors, i * 3));
-      moteGeometry.attributes.color.needsUpdate = true;
-      moteGeometry.setDrawRange(0, motes.length);
+      if (moteCount > 0) {
+        moteGeometry.attributes.position.needsUpdate = true;
+        moteGeometry.attributes.aColor.needsUpdate = true;
+        moteGeometry.attributes.aMotion.needsUpdate = true;
+      }
+      moteGeometry.setDrawRange(0, moteCount);
       for (const f of FAMILIES)
         for (const mesh of Object.values(layers[f])) {
           mesh.count = Math.min(MAX_AURAS, used[f]);
           mesh.visible = mesh.count > 0;
-          mesh.instanceMatrix.needsUpdate = true;
+          if (mesh.count > 0) mesh.instanceMatrix.needsUpdate = true;
         }
     },
 
@@ -890,10 +1055,18 @@ export function createEffects(scene: THREE.Scene) {
       return auras.length;
     },
 
+    /** Scale effect caps and particle density to match the renderer quality tier. */
+    setQuality(tier: 'high' | 'low') {
+      maxEffects = tier === 'low' ? 96 : MAX_EFFECTS;
+      fingerSegments = tier === 'low' ? 10 : 18;
+      lagunaSegments = tier === 'low' ? 6 : 10;
+      particles.setQuality(tier);
+    },
+
     frame(dt: number, reducedMotion: boolean, camera?: THREE.Camera) {
       clock += dt;
       // Pulses: support and burn radiate outward; frost and shred draw inward toward the tower.
-      if (auraGroup.visible)
+      if (auraGroup.visible && auras.length > 0) {
         for (const a of auras) {
           const pulse = layers[a.family].pulse;
           const t = reducedMotion ? 0 : (clock / AURA_PERIOD[a.family] + a.phase) % 1;
@@ -906,7 +1079,10 @@ export function createEffects(scene: THREE.Scene) {
             auraPose.compose(auraAt.set(a.x, 0.02, a.z), flat, auraScale.setScalar(size)),
           );
         }
-      for (const f of FAMILIES) layers[f].pulse.instanceMatrix.needsUpdate = true;
+        for (const f of FAMILIES) {
+          if (layers[f].pulse.count > 0) layers[f].pulse.instanceMatrix.needsUpdate = true;
+        }
+      }
       // Field pulses: a ring sweeps from the tower to the field's edge, fading as it goes.
       let pulses = 0;
       if (!reducedMotion)
@@ -927,37 +1103,26 @@ export function createEffects(scene: THREE.Scene) {
           );
         }
       fieldPulse.count = pulses;
-      fieldPulse.instanceMatrix.needsUpdate = true;
-      if (fieldPulse.instanceColor) fieldPulse.instanceColor.needsUpdate = true;
-      // Field motes rise and loop; reduced motion hides them.
-      fieldMotes.visible = !reducedMotion && motes.length > 0;
-      if (fieldMotes.visible) {
-        motes.forEach((m, i) => {
-          const [height, period] = MOTE_MOTION[m.family];
-          // Each mote rises once, then rests for twice as long before the next one.
-          const cycle = (clock / (period * 3) + m.phase) % 1;
-          const t = cycle * 3;
-          if (t > 1) {
-            motePositions[i * 3 + 1] = -10; // resting: below the board
-            return;
-          }
-          // Snow drifts sideways a little; embers and corrosion rise straight.
-          const sway = m.family === 'frost' ? Math.sin((t + m.phase) * Math.PI * 2) * 0.08 : 0;
-          motePositions[i * 3] = m.x + sway;
-          motePositions[i * 3 + 1] = 0.05 + t * height;
-          motePositions[i * 3 + 2] = m.z;
-        });
-        moteGeometry.attributes.position.needsUpdate = true;
+      fieldPulse.visible = pulses > 0;
+      if (pulses > 0 || prevFieldPulses > 0) {
+        fieldPulse.instanceMatrix.needsUpdate = true;
+        if (fieldPulse.instanceColor) fieldPulse.instanceColor.needsUpdate = true;
       }
+      prevFieldPulses = pulses;
+      // Field motes rise and loop on the GPU; reduced motion hides them.
+      fieldMotes.visible = !reducedMotion && moteCount > 0;
+      if (fieldMotes.visible) moteUniforms.uTime.value = clock;
 
-      const counts = new Map<THREE.InstancedMesh, number>();
+      meshCounts.fill(0);
       const put = (mesh: THREE.InstancedMesh, color: THREE.Color) => {
-        const n = counts.get(mesh) ?? 0;
+        const idx = meshIndex.get(mesh);
+        if (idx === undefined) return;
+        const n = meshCounts[idx];
         if (n >= MAX_EFFECTS) return;
         pose.updateMatrix();
         mesh.setMatrixAt(n, pose.matrix);
         mesh.setColorAt(n, color);
-        counts.set(mesh, n + 1);
+        meshCounts[idx] = n + 1;
       };
       strokes.begin(camera);
       spare = 0;
@@ -966,7 +1131,9 @@ export function createEffects(scene: THREE.Scene) {
         f.age += dt;
         const life = f.travel + IMPACT[f.impact];
         if (f.age >= life) {
-          effects.splice(i, 1);
+          const lastIdx = effects.length - 1;
+          if (i !== lastIdx) effects[i] = effects[lastIdx];
+          effects.pop();
           continue;
         }
         pose.rotation.set(0, 0, 0);
@@ -982,6 +1149,10 @@ export function createEffects(scene: THREE.Scene) {
             if (f.shot || f.style) fly(f, put);
             continue;
           }
+        }
+        if (f.burst && !f.burstDone) {
+          f.burstDone = true;
+          particles.burst(f.end, f.color, f.burst, f.size > 1 ? 10 : 6, f.size > 1 ? 1.25 : 1);
         }
         if (f.impact === 'none') continue;
         const t = reducedMotion ? 0.4 : Math.max(0, (f.age - f.travel) / IMPACT[f.impact]);
@@ -1009,29 +1180,44 @@ export function createEffects(scene: THREE.Scene) {
         }
         put(impacts[f.impact], f.color);
       }
-      for (const mesh of [...Object.values(shots), ...Object.values(impacts)]) {
-        mesh.count = counts.get(mesh) ?? 0;
-        mesh.instanceMatrix.needsUpdate = true;
-        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      for (let i = 0; i < allInstanced.length; i++) {
+        const mesh = allInstanced[i];
+        const count = meshCounts[i];
+        mesh.count = count;
+        mesh.visible = count > 0;
+        if (count > 0 || prevMeshCounts[i] > 0) {
+          mesh.instanceMatrix.needsUpdate = true;
+          if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        }
+        prevMeshCounts[i] = count;
       }
       strokes.end();
+      particles.frame(dt, reducedMotion);
     },
 
-    /** Clear all active projectiles, impacts, strokes and cooldowns (e.g. showroom switch). */
+    /** Clear all active projectiles, impacts, strokes, particles and cooldowns (e.g. showroom switch). */
     clear() {
       effects.length = 0;
       lastDrawn.clear();
-      for (const mesh of [...Object.values(shots), ...Object.values(impacts)]) {
+      for (let i = 0; i < allInstanced.length; i++) {
+        const mesh = allInstanced[i];
         mesh.count = 0;
-        mesh.instanceMatrix.needsUpdate = true;
+        mesh.visible = false;
+        prevMeshCounts[i] = 0;
       }
       strokes.begin();
       strokes.end();
+      particles.clear();
     },
 
     /** Glow quads drawn this frame (tests and the perf overlay). */
     get strokeCount() {
       return strokes.count;
+    },
+
+    /** Active GPU combat particles (tests and the showroom perf badge). */
+    get particleCount() {
+      return particles.activeCount;
     },
   };
 
@@ -1047,15 +1233,16 @@ export function createEffects(scene: THREE.Scene) {
   function fly(f: Effect, put: (mesh: THREE.InstancedMesh, color: THREE.Color) => void) {
     const t = f.age / f.travel;
     along(f, t, pose.position);
-    const trail = Array.from({ length: 5 }, (_, k) =>
-      along(f, Math.max(0, t - (0.32 * (4 - k)) / 4), vec()),
-    );
+    for (let k = 0; k < 5; k++) {
+      along(f, Math.max(0, t - (0.32 * (4 - k)) / 4), trailPts[k]);
+    }
     const tail = f.style === 'orb' ? 0.2 : f.style === 'glob' ? 0.22 : 0.12;
     strokes.line(
-      trail,
+      trailPts,
       (s) => tail * s,
       f.color,
       (s) => 0.55 * s,
+      5,
     );
     switch (f.style ?? f.shot) {
       case 'orb':
@@ -1089,36 +1276,48 @@ export function createEffects(scene: THREE.Scene) {
     const fade = 1 - t * t; // hold, then fall away
     const a = f.start;
     const b = f.end;
+    pairPts[0].copy(a);
+    pairPts[1].copy(b);
     const core = f.core ?? WHITE;
     const big = f.size > 1 ? 1.25 : 1;
     switch (f.style ?? 'zap') {
       case 'line':
-        strokes.line([a, b], 0.22, f.color, 0.45 * fade);
-        strokes.line([a, b], 0.06, core, fade);
+        strokes.line(pairPts, 0.22, f.color, 0.45 * fade, 2);
+        strokes.line(pairPts, 0.06, core, fade, 2);
         break;
       case 'beam':
-        strokes.line([a, b], 0.6 * big, f.color, 0.38 * fade);
-        strokes.line([a, b], 0.16, f.color, 0.65 * fade);
-        strokes.line([a, b], 0.05, WHITE, fade);
+        strokes.line(pairPts, 0.6 * big, f.color, 0.38 * fade, 2);
+        strokes.line(pairPts, 0.16, f.color, 0.65 * fade, 2);
+        strokes.line(pairPts, 0.05, WHITE, fade, 2);
         strokes.dot(a, 0.3 * big, f.color, 0.45 * fade);
         strokes.dot(b, 0.3 * big, core, fade);
         break;
       case 'zap': {
-        const pts = jagged(f, a, b, BOLT_SEGMENTS, 0.34, reduced, 0);
-        strokes.line(pts, 0.24, f.color, 0.55 * fade);
-        strokes.line(pts, 0.06, core, fade);
+        const len = jagged(f, a, b, BOLT_SEGMENTS, 0.34, reduced, 0, jaggedPts);
+        strokes.line(jaggedPts, 0.24, f.color, 0.55 * fade, len);
+        strokes.line(jaggedPts, 0.06, core, fade, len);
         strokes.dot(b, 0.2 * big, core, 0.8 * fade);
         break;
       }
       case 'laguna': {
-        const pts = jagged(f, a, b, 10, 0.55, reduced, 0);
-        strokes.line(pts, (s) => 0.7 * (0.55 + 0.45 * s), f.color, 0.45 * fade);
-        strokes.line(pts, 0.18, core, fade);
+        const segs = lagunaSegments;
+        const len = jagged(f, a, b, segs, 0.55, reduced, 0, jaggedPts);
+        strokes.line(jaggedPts, (s) => 0.7 * (0.55 + 0.45 * s), f.color, 0.45 * fade, len);
+        strokes.line(jaggedPts, 0.18, core, fade, len);
         // A fork splits off halfway and lands beside the creep.
         const off = vec().set(rand(f, 90) - 0.5, rand(f, 91) * 0.4, rand(f, 92) - 0.5);
-        const fork = jagged(f, pts[5], vec().addVectors(b, off), 4, 0.3, reduced, 50);
-        strokes.line(fork, 0.12, f.color, 0.7 * fade);
-        strokes.line(fork, 0.04, core, fade);
+        const forkLen = jagged(
+          f,
+          jaggedPts[segs >> 1],
+          vec().addVectors(b, off),
+          4,
+          0.3,
+          reduced,
+          50,
+          forkPts,
+        );
+        strokes.line(forkPts, 0.12, f.color, 0.7 * fade, forkLen);
+        strokes.line(forkPts, 0.04, core, fade, forkLen);
         strokes.dot(b, 0.65 * big, f.color, 0.55 * fade);
         for (let k = 0; k < 3; k++) {
           const flare = vec().set(
@@ -1131,8 +1330,8 @@ export function createEffects(scene: THREE.Scene) {
         break;
       }
       case 'finger': {
-        strokes.line([a, b], 0.28, f.color, 0.45 * fade);
-        strokes.line([a, b], 0.07, core, fade);
+        strokes.line(pairPts, 0.28, f.color, 0.45 * fade, 2);
+        strokes.line(pairPts, 0.07, core, fade, 2);
         // Two strands coil round the core, widest mid-way.
         const dir = vec().subVectors(b, a).normalize();
         const u = vec().crossVectors(dir, UP);
@@ -1140,20 +1339,18 @@ export function createEffects(scene: THREE.Scene) {
         u.normalize();
         const v = vec().crossVectors(dir, u);
         const spin = reduced ? 0 : f.age * 22;
+        const segs = fingerSegments;
         for (let strand = 0; strand < 2; strand++) {
-          const pts: THREE.Vector3[] = [];
-          for (let k = 0; k <= 18; k++) {
-            const s = k / 18;
+          for (let k = 0; k <= segs; k++) {
+            const s = k / segs;
             const angle = s * 11 + spin + strand * Math.PI;
             const r = 0.3 * Math.sin(Math.PI * s);
-            pts.push(
-              vec()
-                .lerpVectors(a, b, s)
-                .addScaledVector(u, Math.cos(angle) * r)
-                .addScaledVector(v, Math.sin(angle) * r),
-            );
+            fingerPts[k]
+              .lerpVectors(a, b, s)
+              .addScaledVector(u, Math.cos(angle) * r)
+              .addScaledVector(v, Math.sin(angle) * r);
           }
-          strokes.line(pts, 0.08, core, 0.9 * fade);
+          strokes.line(fingerPts, 0.08, core, 0.9 * fade, segs + 1);
         }
         strokes.dot(b, 0.75 * big, f.color, 0.5 * fade);
         strokes.dot(b, 0.24, WHITE, fade);
@@ -1178,19 +1375,18 @@ export function createEffects(scene: THREE.Scene) {
     jitter: number,
     fixed: boolean,
     salt: number,
+    out: THREE.Vector3[],
   ) {
-    const pts: THREE.Vector3[] = [];
     for (let s = 0; s <= segments; s++) {
-      const p = vec().lerpVectors(a, b, s / segments);
+      const p = out[s].lerpVectors(a, b, s / segments);
       if (s > 0 && s < segments) {
         const r = (k: number) => (fixed ? rand(f, salt + s * 3 + k) : Math.random()) - 0.5;
         p.x += r(0) * jitter;
         p.y += r(1) * jitter;
         p.z += r(2) * jitter;
       }
-      pts.push(p);
     }
-    return pts;
+    return segments + 1;
   }
 
   /** Scratch vectors, reused every frame. */

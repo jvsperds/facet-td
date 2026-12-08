@@ -485,6 +485,7 @@ export function mountShowroom(data: GameData) {
           <button class="sr-btn" data-speed="0.25">0.25×</button>
           <button class="sr-btn" data-speed="0.1">0.1×</button>
           <button class="sr-btn" data-speed="0">Pause</button>
+          <button class="sr-btn" id="sr-lowq" title="Toggle low quality tier">Low Q</button>
           <button class="sr-btn" id="sr-reduced" title="Toggle reduced motion">Reduced</button>
         </div>
       </div>
@@ -508,6 +509,7 @@ export function mountShowroom(data: GameData) {
   const fireBtn = modal.querySelector('#sr-fire') as HTMLButtonElement;
   const autoFireBtn = modal.querySelector('#sr-autofire') as HTMLButtonElement;
   const auraBtn = modal.querySelector('#sr-aura') as HTMLButtonElement;
+  const lowQBtn = modal.querySelector('#sr-lowq') as HTMLButtonElement;
   const reducedBtn = modal.querySelector('#sr-reduced') as HTMLButtonElement;
   const dummyBtns = [...modal.querySelectorAll<HTMLButtonElement>('[data-dummy]')];
   const speedBtns = [...modal.querySelectorAll<HTMLButtonElement>('[data-speed]')];
@@ -568,6 +570,7 @@ export function mountShowroom(data: GameData) {
   let vAttackStage = false;
   let vAutoFire = false;
   let vShowAura = false;
+  let vLowQ = false;
   let vReduced = false;
   let vDummyMode: DummyMode = 'ground';
   let vSpeed = 1;
@@ -700,7 +703,7 @@ export function mountShowroom(data: GameData) {
       vEffects.frame(dt, vReduced, vCam);
       drawViewer();
       const frameMs = performance.now() - t0;
-      perfEl.textContent = `Calls: ${vRenderer.info.render.calls} · Quads: ${vEffects.strokeCount} · ${frameMs.toFixed(1)} ms`;
+      perfEl.textContent = `Calls: ${vRenderer.info.render.calls} · Quads: ${vEffects.strokeCount} · Pts: ${vEffects.particleCount} · ${frameMs.toFixed(1)} ms`;
       attackRaf = requestAnimationFrame(tick);
     };
     attackRaf = requestAnimationFrame(tick);
@@ -1032,6 +1035,11 @@ export function mountShowroom(data: GameData) {
     if (vShowAura && !vAttackStage) setAttackStage(true);
     syncAuraPreview();
     drawViewer();
+  };
+  lowQBtn.onclick = () => {
+    vLowQ = !vLowQ;
+    lowQBtn.classList.toggle('active', vLowQ);
+    vEffects.setQuality(vLowQ ? 'low' : 'high');
   };
   reducedBtn.onclick = () => {
     vReduced = !vReduced;

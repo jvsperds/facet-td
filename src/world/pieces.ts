@@ -586,6 +586,8 @@ export function createPieces(
   const barAt = new THREE.Vector3();
   const barSize = new THREE.Vector3();
   const barRight = new THREE.Vector3();
+  const hitStart = new THREE.Vector3();
+  const hitEnd = new THREE.Vector3();
 
   function syncCreeps() {
     let changed = false;
@@ -657,6 +659,9 @@ export function createPieces(
     /** Show or hide the towers' aura rings. */
     setAurasVisible(visible: boolean) {
       effects.setAurasVisible(visible);
+    },
+    setQuality(tier: 'high' | 'low') {
+      effects.setQuality(tier);
     },
     /** Fade these towers and wall blocks (they stand between the camera and the focus). */
     fade(hit: Set<THREE.Object3D>) {
@@ -764,8 +769,8 @@ export function createPieces(
           effects.hit(
             e.via,
             tower(gem),
-            new THREE.Vector3(start.x, 1.2, start.z),
-            new THREE.Vector3(end.x, (previous?.height ?? 0.8) - 0.25, end.z),
+            hitStart.set(start.x, 1.2, start.z),
+            hitEnd.set(end.x, (previous?.height ?? 0.8) - 0.25, end.z),
             killed.has(e.to),
           );
         } else if (e.type === 'tablet') {
