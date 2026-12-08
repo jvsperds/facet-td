@@ -3,13 +3,25 @@ import { GEM_TYPES, SPECIAL_TOWERS } from '../docs/art/model-study/models.js';
 import { COMBINED_TOWERS } from '../docs/art/model-study/combined-towers.js';
 import type { GameData } from './data';
 import { displayName } from './hud/names';
+import { readTowerAbilities, type TowerAbility } from './sim/abilities';
+import { createAimer } from './world/aim';
 import { animateCreep, creepLimbs, creepModel } from './world/creep-model';
+import { attackOf, createEffects, shotStyle, type Tower as EffectTower } from './world/effects';
 import { pedalHead } from './world/pedal-models';
-import { towerModel } from './world/pieces';
+import { towerColor, towerModel } from './world/pieces';
 import { buildShatterGeometry, createShatterMaterial } from './world/shatter';
 import { cellKey, wallMesh, wallRaster, type Occupancy, type WallStyle } from './world/walls';
 
 type Category = 'fauna' | 'walls' | 'pedals' | 'gems' | 'combined';
+type DummyMode = 'ground' | 'flying' | 'pack';
+
+const SECRET_TOWERS = [
+  'gemtd_heiyaoshi',
+  'gemtd_manao',
+  'gemtd_xiameishi',
+  'gemtd_ranshaozhishi',
+  'gemtd_geluanshi',
+] as const;
 
 interface AssetEntry {
   id: string;
@@ -18,7 +30,11 @@ interface AssetEntry {
   category: Category;
   isCreep?: boolean;
   flying?: boolean;
-  build: (immunity?: number) => THREE.Object3D;
+  towerId?: string;
+  gemCode?: string;
+  quality?: number;
+  attackLabel?: string;
+  build: (variant?: number) => THREE.Object3D;
 }
 
 const WALL_MAT = new THREE.MeshStandardMaterial({
@@ -60,8 +76,21 @@ function triangleCount(root: THREE.Object3D) {
   return Math.round(tris);
 }
 
-function buildCatalog(data: GameData): AssetEntry[] {
+function attackBadge(towerId: string, abilities: readonly TowerAbility[], canAttack: boolean) {
+  if (!canAttack) return 'aura';
+  const styled = attackOf(towerId);
+  if (styled) return styled[0];
+  return shotStyle(abilities);
+}
+
+function buildCatalog(
+  data: GameData,
+  abilitiesByUnit: Record<string, TowerAbility[]>,
+  units: Record<string, Record<string, string>>,
+): AssetEntry[] {
   const entries: AssetEntry[] = [];
+  const canAttack = (id: string) =>
+    (units[id]?.AttackCapabilities ?? 'DOTA_UNIT_CAP_RANGED_ATTACK') !== 'DOTA_UNIT_CAP_NO_ATTACK';
 
   // 1. Cave Fauna (all 6 archetypes + flying wyrm + armored/magic demo)
   const fauna: [string, string, string, boolean, boolean][] = [
@@ -93,12 +122,56 @@ function buildCatalog(data: GameData): AssetEntry[] {
   // 2. Wall Variants across all 3 styles (Cavern Bastion, Chunky Castle, Classic)
   const wallShapes: [string, [number, number][], [number, number][]?][] = [
     ['Isolated', [[10, 10]]],
-    ['Straight', [[9, 10], [10, 10], [11, 10]]],
-    ['L-Corner', [[10, 10], [11, 10], [11, 11]]],
-    ['Diagonal', [[9, 9], [10, 10], [11, 11]]],
-    ['T-Junction', [[9, 10], [10, 10], [11, 10], [10, 11]]],
-    ['2×2 Block', [[10, 10], [11, 10], [10, 11], [11, 11]]],
-    ['Wall + Turret', [[9, 10], [11, 10]], [[10, 10]]],
+    [
+      'Straight',
+      [
+        [9, 10],
+        [10, 10],
+        [11, 10],
+      ],
+    ],
+    [
+      'L-Corner',
+      [
+        [10, 10],
+        [11, 10],
+        [11, 11],
+      ],
+    ],
+    [
+      'Diagonal',
+      [
+        [9, 9],
+        [10, 10],
+        [11, 11],
+      ],
+    ],
+    [
+      'T-Junction',
+      [
+        [9, 10],
+        [10, 10],
+        [11, 10],
+        [10, 11],
+      ],
+    ],
+    [
+      '2×2 Block',
+      [
+        [10, 10],
+        [11, 10],
+        [10, 11],
+        [11, 11],
+      ],
+    ],
+    [
+      'Wall + Turret',
+      [
+        [9, 10],
+        [11, 10],
+      ],
+      [[10, 10]],
+    ],
   ];
   const wallStyles: [WallStyle, string][] = [
     ['bastion', 'Cavern Bastion'],
@@ -110,7 +183,12 @@ function buildCatalog(data: GameData): AssetEntry[] {
       entries.push({
         id: `wall:${style}:${shape}`,
         label: `${styleName} · ${shape}`,
-        sub: style === 'bastion' ? 'Flared rock + amber shards' : style === 'chunky' ? 'Bold wide battlements' : 'Standard bevelled wall',
+        sub:
+          style === 'bastion'
+            ? 'Flared rock + amber shards'
+            : style === 'chunky'
+              ? 'Bold wide battlements'
+              : 'Standard bevelled wall',
         category: 'walls',
         build: () => buildWallSnippet(stones, towers ?? [], style),
       });
@@ -139,32 +217,45 @@ function buildCatalog(data: GameData): AssetEntry[] {
     });
   }
 
-  // 4. Basic Gem Towers (Q1 & Q6 for each type, plus Aquamarine Q1..Q6 progression)
+  // 4. Basic Gem Towers (Q1, Q4, Q6 cards; Q1..Q6 switchable in viewer)
   for (const g of GEM_TYPES as { id: string; name: string }[]) {
     const code = g.id.toLowerCase();
     for (const q of [1, 4, 6]) {
       const id = `gemtd_${code}${'1'.repeat(q)}`;
+      const badge = attackBadge(id, abilitiesByUnit[id] ?? [], canAttack(id));
       entries.push({
         id: `gem:${id}`,
         label: `${g.name} · Q${q}`,
-        sub: `Basic Gem · Quality ${q}`,
+        sub: `Q${q} · ${badge}`,
         category: 'gems',
-        build: () => towerModel(id),
+        towerId: id,
+        gemCode: code,
+        quality: q,
+        attackLabel: badge,
+        build: (qual = q) =>
+          towerModel(`gemtd_${code}${'1'.repeat(Math.max(1, Math.min(6, qual || q)))}`),
       });
     }
   }
 
-  // 5. Combined & Special Towers
-  const specials = [...SPECIAL_TOWERS, ...COMBINED_TOWERS] as { id: string; name?: string }[];
+  // 5. Combined, Special & Secret Towers
+  const specials = [
+    ...(SPECIAL_TOWERS as { id: string; name?: string }[]),
+    ...(COMBINED_TOWERS as { id: string; name?: string }[]),
+    ...SECRET_TOWERS.map((id) => ({ id, name: undefined })),
+  ];
   const seen = new Set<string>();
   for (const t of specials) {
     if (seen.has(t.id)) continue;
     seen.add(t.id);
+    const badge = attackBadge(t.id, abilitiesByUnit[t.id] ?? [], canAttack(t.id));
     entries.push({
       id: `combined:${t.id}`,
       label: displayName(data, t.id) || t.name || t.id,
-      sub: t.id.replace(/^gemtd_/, ''),
+      sub: `${badge} · ${t.id.replace(/^gemtd_/, '')}`,
       category: 'combined',
+      towerId: t.id,
+      attackLabel: badge,
       build: () => towerModel(t.id),
     });
   }
@@ -243,18 +334,27 @@ export function mountShowroom(data: GameData) {
     .sr-sub { font-size: 11px; color: #8f9eb5; display: flex; justify-content: space-between; gap: 6px; }
     .sr-modal { position: fixed; inset: 0; background: rgba(10, 13, 19, 0.84); display: none; place-items: center; z-index: 50; padding: 16px; }
     .sr-modal.open { display: grid; }
-    .sr-viewer { width: min(760px, 100%); background: #1a202c; border: 1px solid #3c475d; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 20px 50px rgba(0,0,0,0.6); }
+    .sr-viewer { width: min(860px, 100%); background: #1a202c; border: 1px solid #3c475d; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 20px 50px rgba(0,0,0,0.6); }
     .sr-vhead { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid #2e3748; }
     .sr-vhead h2 { margin: 0; font-size: 16px; }
     .sr-vstage { position: relative; width: 100%; height: 420px; background: #202634; cursor: grab; touch-action: none; }
     .sr-vstage:active { cursor: grabbing; }
     .sr-vstage canvas { width: 100%; height: 100%; display: block; }
     .sr-vhint { position: absolute; bottom: 10px; left: 12px; font-size: 11px; color: #9aa8bf; pointer-events: none; background: rgba(16,20,28,0.75); padding: 4px 8px; border-radius: 6px; }
+    .sr-vperf { position: absolute; top: 10px; right: 12px; font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #cfe0ff; pointer-events: none; background: rgba(16,20,28,0.82); border: 1px solid #2e3748; padding: 4px 8px; border-radius: 6px; display: none; }
     .sr-vtools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; border-top: 1px solid #2e3748; }
+    .sr-vattack { display: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; border-top: 1px solid #2e3748; background: #161c27; }
+    .sr-vattack.open { display: flex; }
+    .sr-vgroup { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+    .sr-vlabel { font-size: 11px; color: #8f9eb5; margin-right: 2px; }
   `;
   document.head.append(style);
 
-  const catalog = buildCatalog(data);
+  const units = (
+    data.files['npc/units.json'] as { DOTAUnits: Record<string, Record<string, string>> }
+  ).DOTAUnits;
+  const abilitiesByUnit = readTowerAbilities(data);
+  const catalog = buildCatalog(data, abilitiesByUnit, units);
   let activeCat: 'all' | Category = 'all';
   let activeAngle = 'Front 3/4';
   let query = '';
@@ -363,7 +463,30 @@ export function mountShowroom(data: GameData) {
         </div>
       </div>
       <div class="sr-vstage" id="sr-vstage">
-        <div class="sr-vhint">Drag to orbit 360° · Scroll to zoom · ← / → to step</div>
+        <div class="sr-vperf" id="sr-vperf"></div>
+        <div class="sr-vhint">Drag to orbit 360° · Scroll to zoom · ← / → to step · Space to fire</div>
+      </div>
+      <div class="sr-vattack" id="sr-vattack">
+        <div class="sr-vgroup">
+          <button class="sr-btn" id="sr-stage-toggle">Attack Stage</button>
+          <button class="sr-btn" id="sr-fire">Fire</button>
+          <button class="sr-btn" id="sr-autofire">Auto-Fire</button>
+          <button class="sr-btn" id="sr-aura">Aura / Field</button>
+        </div>
+        <div class="sr-vgroup">
+          <span class="sr-vlabel">Dummy</span>
+          <button class="sr-btn active" data-dummy="ground">Ground</button>
+          <button class="sr-btn" data-dummy="flying">Flying</button>
+          <button class="sr-btn" data-dummy="pack">Pack ×3</button>
+        </div>
+        <div class="sr-vgroup">
+          <span class="sr-vlabel">Speed</span>
+          <button class="sr-btn active" data-speed="1">1×</button>
+          <button class="sr-btn" data-speed="0.25">0.25×</button>
+          <button class="sr-btn" data-speed="0.1">0.1×</button>
+          <button class="sr-btn" data-speed="0">Pause</button>
+          <button class="sr-btn" id="sr-reduced" title="Toggle reduced motion">Reduced</button>
+        </div>
       </div>
       <div class="sr-vtools">
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center" id="sr-imm"></div>
@@ -379,6 +502,15 @@ export function mountShowroom(data: GameData) {
   document.body.append(modal);
 
   const stageEl = modal.querySelector('#sr-vstage') as HTMLDivElement;
+  const perfEl = modal.querySelector('#sr-vperf') as HTMLDivElement;
+  const attackBar = modal.querySelector('#sr-vattack') as HTMLDivElement;
+  const stageToggleBtn = modal.querySelector('#sr-stage-toggle') as HTMLButtonElement;
+  const fireBtn = modal.querySelector('#sr-fire') as HTMLButtonElement;
+  const autoFireBtn = modal.querySelector('#sr-autofire') as HTMLButtonElement;
+  const auraBtn = modal.querySelector('#sr-aura') as HTMLButtonElement;
+  const reducedBtn = modal.querySelector('#sr-reduced') as HTMLButtonElement;
+  const dummyBtns = [...modal.querySelectorAll<HTMLButtonElement>('[data-dummy]')];
+  const speedBtns = [...modal.querySelectorAll<HTMLButtonElement>('[data-speed]')];
   const vTitle = modal.querySelector('#sr-vtitle') as HTMLElement;
   const vSub = modal.querySelector('#sr-vsub') as HTMLElement;
   const immBar = modal.querySelector('#sr-imm') as HTMLElement;
@@ -394,10 +526,29 @@ export function mountShowroom(data: GameData) {
   vScene.background = new THREE.Color('#202634');
   setupLights(vScene);
   const vCam = new THREE.OrthographicCamera();
+  const vEffects = createEffects(vScene);
+
+  // Studio floor pad + dummy target group for the tower Attack Stage.
+  const attackStageGroup = new THREE.Group();
+  attackStageGroup.visible = false;
+  vScene.add(attackStageGroup);
+  const padGeo = new THREE.PlaneGeometry(8, 6).rotateX(-Math.PI / 2);
+  const padMat = new THREE.MeshStandardMaterial({ color: '#273040', roughness: 0.96 });
+  const padMesh = new THREE.Mesh(padGeo, padMat);
+  padMesh.position.set(1.5, -0.008, 0);
+  attackStageGroup.add(padMesh);
+  const padGrid = new THREE.GridHelper(8, 8, '#3f4b61', '#313b4f');
+  padGrid.position.set(1.5, -0.004, 0);
+  attackStageGroup.add(padGrid);
+
+  const dummyGroup = new THREE.Group();
+  attackStageGroup.add(dummyGroup);
+  let dummyTargets: { pos: THREE.Vector3; limbs: THREE.Object3D[]; flying: boolean }[] = [];
 
   let visibleList: AssetEntry[] = [];
   let currentIdx = -1;
   let currentObj: THREE.Object3D | null = null;
+  let currentAimer: ReturnType<typeof createAimer> | null = null;
   let currentLimbs: THREE.Object3D[] = [];
   let currentDisc: THREE.Mesh | null = null;
   let shatterMesh: THREE.Mesh | null = null;
@@ -407,10 +558,176 @@ export function mountShowroom(data: GameData) {
   let vEl = 0.5;
   let vZoom = 1;
   let vImm = 0;
+  let vQuality = 1;
   let vWire = false;
   let vAnim = false;
   let animRaf = 0;
   let animTime = 0;
+
+  // Attack Stage state
+  let vAttackStage = false;
+  let vAutoFire = false;
+  let vShowAura = false;
+  let vReduced = false;
+  let vDummyMode: DummyMode = 'ground';
+  let vSpeed = 1;
+  let attackRaf = 0;
+  let attackClock = 0;
+  let nextFireAt = 0;
+  let pendingDots: { at: number; tower: EffectTower; target: THREE.Vector3 }[] = [];
+
+  function activeTowerId(entry: AssetEntry | undefined): string | null {
+    if (!entry?.towerId) return null;
+    if (entry.gemCode) return `gemtd_${entry.gemCode}${'1'.repeat(vQuality)}`;
+    return entry.towerId;
+  }
+
+  function activeEffectTower(entry: AssetEntry | undefined): EffectTower | null {
+    const id = activeTowerId(entry);
+    if (!id) return null;
+    return {
+      id: 1,
+      x: 0,
+      z: 0,
+      color: towerColor(id),
+      abilities: abilitiesByUnit[id] ?? [],
+      name: id,
+    };
+  }
+
+  function attackInterval(towerId: string): number {
+    const raw = Number(units[towerId]?.AttackRate ?? 1);
+    return Math.max(0.24, Math.min(1.4, Number.isFinite(raw) && raw > 0 ? raw : 1));
+  }
+
+  function rebuildDummies() {
+    while (dummyGroup.children.length) dummyGroup.remove(dummyGroup.children[0]);
+    dummyTargets = [];
+    const specs: [string, boolean, number, number][] =
+      vDummyMode === 'flying'
+        ? [['gemtd_feihuxia_fly', true, 3.2, 0]]
+        : vDummyMode === 'pack'
+          ? [
+              ['gemtd_cuihua', false, 3.2, 0],
+              ['gemtd_kuangbaoyezhu', false, 2.95, -1.05],
+              ['gemtd_mengzhu', false, 2.95, 1.05],
+            ]
+          : [['gemtd_cuihua', false, 3.2, 0]];
+    for (const [unit, flying, x, z] of specs) {
+      const m = creepModel({ name: unit, modelScale: 1, flying, boss: false, immunity: 0 });
+      m.position.set(x, 0, z);
+      m.rotation.y = Math.PI;
+      dummyGroup.add(m);
+      dummyTargets.push({
+        pos: new THREE.Vector3(x, flying ? 1.15 : 0.55, z),
+        limbs: creepLimbs(m),
+        flying,
+      });
+    }
+  }
+
+  function syncAuraPreview() {
+    const entry = visibleList[currentIdx];
+    const spec = vAttackStage && vShowAura ? activeEffectTower(entry) : null;
+    vEffects.setTowers(spec ? [spec] : []);
+    vEffects.setAurasVisible(!!spec);
+  }
+
+  function fireShowroomShot() {
+    const entry = visibleList[currentIdx];
+    const spec = activeEffectTower(entry);
+    if (!spec || !dummyTargets.length) return;
+    const muzzle = new THREE.Vector3(0, 1.2, 0);
+    const primary = dummyTargets[0].pos;
+    vEffects.hit('attack', spec, muzzle, primary.clone(), false);
+    const hasSplit = spec.abilities.some((a) => a.kind === 'split');
+    if (hasSplit && dummyTargets.length > 1) {
+      for (let i = 1; i < dummyTargets.length; i++) {
+        vEffects.hit('split', spec, muzzle, dummyTargets[i].pos.clone(), false);
+      }
+    }
+    const hasChain = spec.abilities.some(
+      (a) =>
+        (a.kind === 'script' && (a.fn === 'Shock' || a.fn === 'jn_D3_00')) ||
+        (a.kind === 'trait' && a.name === 'tower_chain_frost'),
+    );
+    if (hasChain && dummyTargets.length > 1) {
+      for (let i = 1; i < dummyTargets.length; i++) {
+        vEffects.hit('effect', spec, muzzle, dummyTargets[i].pos.clone(), false);
+      }
+    }
+    if (spec.abilities.some((a) => a.kind === 'poison')) {
+      pendingDots.push({ at: attackClock + 0.35, tower: spec, target: primary.clone() });
+    }
+  }
+
+  function stopAttackLoop() {
+    cancelAnimationFrame(attackRaf);
+    attackRaf = 0;
+  }
+
+  function ensureAttackLoop() {
+    if (attackRaf || !vAttackStage) return;
+    let prev = performance.now();
+    const tick = (now: number) => {
+      if (!vAttackStage) {
+        attackRaf = 0;
+        return;
+      }
+      const rawDt = Math.min(0.05, (now - prev) / 1000);
+      prev = now;
+      const dt = rawDt * vSpeed;
+      attackClock += dt;
+      const entry = visibleList[currentIdx];
+      const towerId = activeTowerId(entry);
+      if (vAutoFire && vSpeed > 0 && towerId && attackClock >= nextFireAt) {
+        fireShowroomShot();
+        nextFireAt = attackClock + attackInterval(towerId);
+      }
+      for (let i = pendingDots.length - 1; i >= 0; i--) {
+        if (attackClock >= pendingDots[i].at) {
+          const d = pendingDots.splice(i, 1)[0];
+          vEffects.hit('dot', d.tower, new THREE.Vector3(0, 1.2, 0), d.target, false);
+        }
+      }
+      if (currentAimer && dummyTargets.length) {
+        currentAimer.update(dummyTargets[0].pos.x, dummyTargets[0].pos.z, dt, vReduced);
+      }
+      for (const d of dummyTargets) {
+        animateCreep(d.limbs, attackClock, d.flying, !vReduced && vSpeed > 0);
+      }
+      const t0 = performance.now();
+      vEffects.frame(dt, vReduced, vCam);
+      drawViewer();
+      const frameMs = performance.now() - t0;
+      perfEl.textContent = `Calls: ${vRenderer.info.render.calls} · Quads: ${vEffects.strokeCount} · ${frameMs.toFixed(1)} ms`;
+      attackRaf = requestAnimationFrame(tick);
+    };
+    attackRaf = requestAnimationFrame(tick);
+  }
+
+  function setAttackStage(on: boolean) {
+    vAttackStage = on;
+    stageToggleBtn.classList.toggle('active', on);
+    attackStageGroup.visible = on;
+    perfEl.style.display = on ? 'block' : 'none';
+    if (currentDisc) currentDisc.visible = !on;
+    if (on) {
+      rebuildDummies();
+      syncAuraPreview();
+      nextFireAt = attackClock + 0.1;
+      ensureAttackLoop();
+    } else {
+      vAutoFire = false;
+      autoFireBtn.classList.remove('active');
+      pendingDots = [];
+      stopAttackLoop();
+      vEffects.clear();
+      vEffects.setTowers([]);
+      vEffects.setAurasVisible(false);
+    }
+    drawViewer();
+  }
 
   function clearShatter() {
     cancelAnimationFrame(shatterRaf);
@@ -441,12 +758,32 @@ export function mountShowroom(data: GameData) {
     currentObj.visible = false;
   }
 
+  function frameAttackStage(aspect: number) {
+    const center = new THREE.Vector3(1.55, 0.55, 0);
+    const radius = 2.65 / vZoom;
+    vCam.left = -radius * aspect;
+    vCam.right = radius * aspect;
+    vCam.top = radius;
+    vCam.bottom = -radius;
+    vCam.near = 0.05;
+    vCam.far = 100;
+    vCam.updateProjectionMatrix();
+    const dist = 16;
+    vCam.position.set(
+      center.x + Math.cos(vEl) * Math.cos(vAz) * dist,
+      center.y + Math.sin(vEl) * dist,
+      center.z + Math.cos(vEl) * Math.sin(vAz) * dist,
+    );
+    vCam.lookAt(center);
+  }
+
   function drawViewer() {
     if (!currentObj) return;
     const w = stageEl.clientWidth || 720;
     const h = stageEl.clientHeight || 420;
     vRenderer.setSize(w, h, false);
-    frameObject(vCam, currentObj, vAz, vEl, w / h, vZoom);
+    if (vAttackStage) frameAttackStage(w / h);
+    else frameObject(vCam, currentObj, vAz, vEl, w / h, vZoom);
     vRenderer.render(vScene, vCam);
   }
 
@@ -461,21 +798,28 @@ export function mountShowroom(data: GameData) {
   function loadViewer(idx: number) {
     if (!visibleList.length) return;
     clearShatter();
-    currentIdx = (idx + visibleList.length) % visibleList.length;
+    const nextIdx = (idx + visibleList.length) % visibleList.length;
+    const prevEntry = visibleList[currentIdx];
+    currentIdx = nextIdx;
     const entry = visibleList[currentIdx];
+    if (entry.gemCode && entry !== prevEntry) vQuality = entry.quality ?? 1;
     if (currentObj) {
       applyWire(currentObj, false);
       vScene.remove(currentObj);
     }
     if (currentDisc) vScene.remove(currentDisc);
-    currentObj = entry.build(entry.isCreep ? vImm : 0);
+    currentObj = entry.build(entry.isCreep ? vImm : entry.gemCode ? vQuality : 0);
     currentLimbs = entry.isCreep ? creepLimbs(currentObj) : [];
+    currentAimer = entry.towerId ? createAimer(currentObj) : null;
     vScene.add(currentObj);
     applyWire(currentObj, vWire);
 
     const tris = triangleCount(currentObj);
-    vTitle.textContent = entry.label;
-    vSub.textContent = `${entry.sub} · ${tris} triangles`;
+    const towerId = activeTowerId(entry);
+    vTitle.textContent = entry.gemCode
+      ? `${entry.label.replace(/· Q\d+$/, `· Q${vQuality}`)}`
+      : entry.label;
+    vSub.textContent = `${towerId ? `${entry.attackLabel ?? 'attack'} · ${towerId.replace(/^gemtd_/, '')}` : entry.sub} · ${tris} triangles`;
 
     const { center, box, radius } = frameObject(vCam, currentObj, vAz, vEl, 720 / 420, vZoom);
     currentDisc = new THREE.Mesh(
@@ -484,9 +828,10 @@ export function mountShowroom(data: GameData) {
     );
     currentDisc.rotation.x = -Math.PI / 2;
     currentDisc.position.set(center.x, box.min.y - 0.004, center.z);
+    currentDisc.visible = !vAttackStage;
     vScene.add(currentDisc);
 
-    // Immunity toggles for creeps
+    // Immunity toggles for creeps, or Q1..Q6 quality switcher for basic gems
     immBar.innerHTML = '';
     if (entry.isCreep) {
       const modes = ['Plain', 'Armored', 'Magic Immune', 'Both'];
@@ -500,10 +845,32 @@ export function mountShowroom(data: GameData) {
         };
         immBar.append(b);
       });
+    } else if (entry.gemCode) {
+      for (let q = 1; q <= 6; q++) {
+        const b = document.createElement('button');
+        b.className = `sr-btn ${vQuality === q ? 'active' : ''}`;
+        b.textContent = `Q${q}`;
+        b.onclick = () => {
+          vQuality = q;
+          loadViewer(currentIdx);
+        };
+        immBar.append(b);
+      }
     }
     animBtn.style.display = entry.isCreep ? '' : 'none';
     shatterBtn.style.display = entry.isCreep ? '' : 'none';
     scrubInput.style.display = entry.isCreep ? '' : 'none';
+
+    const isTower = !!entry.towerId;
+    attackBar.classList.toggle('open', isTower);
+    if (!isTower) {
+      if (vAttackStage) setAttackStage(false);
+    } else if (vAttackStage) {
+      vEffects.clear();
+      pendingDots = [];
+      syncAuraPreview();
+      nextFireAt = attackClock + 0.08;
+    }
     drawViewer();
   }
 
@@ -527,6 +894,7 @@ export function mountShowroom(data: GameData) {
   function closeViewer() {
     stopAnim();
     clearShatter();
+    if (vAttackStage) setAttackStage(false);
     if (currentObj) applyWire(currentObj, false);
     modal.classList.remove('open');
   }
@@ -643,6 +1011,48 @@ export function mountShowroom(data: GameData) {
     };
     animRaf = requestAnimationFrame(tick);
   };
+  stageToggleBtn.onclick = () => setAttackStage(!vAttackStage);
+  fireBtn.onclick = () => {
+    if (!vAttackStage) setAttackStage(true);
+    fireShowroomShot();
+  };
+  autoFireBtn.onclick = () => {
+    vAutoFire = !vAutoFire;
+    autoFireBtn.classList.toggle('active', vAutoFire);
+    if (vAutoFire && !vAttackStage) setAttackStage(true);
+    if (vAutoFire) {
+      fireShowroomShot();
+      const id = activeTowerId(visibleList[currentIdx]);
+      nextFireAt = attackClock + (id ? attackInterval(id) : 0.8);
+    }
+  };
+  auraBtn.onclick = () => {
+    vShowAura = !vShowAura;
+    auraBtn.classList.toggle('active', vShowAura);
+    if (vShowAura && !vAttackStage) setAttackStage(true);
+    syncAuraPreview();
+    drawViewer();
+  };
+  reducedBtn.onclick = () => {
+    vReduced = !vReduced;
+    reducedBtn.classList.toggle('active', vReduced);
+  };
+  for (const b of dummyBtns) {
+    b.onclick = () => {
+      vDummyMode = b.dataset.dummy as DummyMode;
+      dummyBtns.forEach((x) => x.classList.toggle('active', x === b));
+      if (vAttackStage) {
+        rebuildDummies();
+        drawViewer();
+      }
+    };
+  }
+  for (const b of speedBtns) {
+    b.onclick = () => {
+      vSpeed = Number(b.dataset.speed);
+      speedBtns.forEach((x) => x.classList.toggle('active', x === b));
+    };
+  }
   modal.addEventListener('click', (e) => {
     if (e.target === modal) closeViewer();
   });
@@ -651,6 +1061,11 @@ export function mountShowroom(data: GameData) {
     if (e.key === 'Escape') closeViewer();
     else if (e.key === 'ArrowLeft') loadViewer(currentIdx - 1);
     else if (e.key === 'ArrowRight') loadViewer(currentIdx + 1);
+    else if (e.key === ' ' && visibleList[currentIdx]?.towerId) {
+      e.preventDefault();
+      if (!vAttackStage) setAttackStage(true);
+      fireShowroomShot();
+    }
   });
 
   // Render tiles progressively in tiny batches so the page stays snappy

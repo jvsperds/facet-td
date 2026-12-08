@@ -93,7 +93,7 @@ const EXTRA_COLORS: Record<string, string> = {
   gemtd_geluanshi: '#75aa95',
   gemtd_zhenjiazhishi: '#e3e7f0',
 };
-const towerColor = (name: string) =>
+export const towerColor = (name: string) =>
   isBasicGem(name)
     ? GEM_TYPES.find((t) => t.id === name[6].toUpperCase())!.color
     : (TOWER_SPECS.find((t) => t.id === name)?.color ?? EXTRA_COLORS[name] ?? '#9f87c8');
@@ -726,7 +726,11 @@ export function createPieces(
           if (!gotBody) {
             bodyColor.copy(m.color);
             gotBody = true;
-          } else if (!gotGem && m.emissive && (m.emissive.r > 0 || m.emissive.g > 0 || m.emissive.b > 0)) {
+          } else if (
+            !gotGem &&
+            m.emissive &&
+            (m.emissive.r > 0 || m.emissive.g > 0 || m.emissive.b > 0)
+          ) {
             gemColor.copy(m.color);
             gotGem = true;
           }
