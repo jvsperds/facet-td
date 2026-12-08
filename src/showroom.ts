@@ -13,6 +13,7 @@ import {
   createTowerEffects,
   TOWER_EFFECT_CATALOG,
   type TowerEffectKind,
+  type TowerEffectTier,
 } from './world/tower-effects';
 import {
   creepStatusTint,
@@ -623,6 +624,7 @@ export function mountShowroom(data: GameData) {
   let vImm = 0;
   let vCreepStatuses: CreepStatus[] = [];
   let vTowerFx = new Set<TowerEffectKind>();
+  let vTowerFxTier: TowerEffectTier = 1;
   let statusPipGroup: THREE.Group | null = null;
   let vQuality = 1;
   let vWire = false;
@@ -1021,6 +1023,23 @@ export function mountShowroom(data: GameData) {
           immBar.append(b);
         }
       }
+      // Tier I / II / III switcher for evolving tower auras
+      const tierLabels: [TowerEffectTier, string][] = [
+        [1, 'Tier I'],
+        [2, 'Tier II'],
+        [3, 'Tier III'],
+      ];
+      for (const [tierVal, label] of tierLabels) {
+        const b = document.createElement('button');
+        b.className = `sr-btn ${vTowerFxTier === tierVal ? 'active' : ''}`;
+        b.textContent = label;
+        b.title = `Preview tower auras at ${label}`;
+        b.onclick = () => {
+          vTowerFxTier = tierVal;
+          loadViewer(currentIdx);
+        };
+        immBar.append(b);
+      }
       // Interactive multi-effect stacker: toggle any combination of tower buffs, auras & debuffs.
       for (const spec of TOWER_EFFECT_CATALOG) {
         const b = document.createElement('button');
@@ -1033,7 +1052,17 @@ export function mountShowroom(data: GameData) {
           b.classList.toggle('active', vTowerFx.has(spec.kind));
           const h = currentObj ? towerMuzzleY(currentObj) : 1.2;
           vTowerEffects.setEntries(
-            vTowerFx.size ? [{ x: 0, z: 0, height: h, effects: [...vTowerFx], phase: 0 }] : [],
+            vTowerFx.size
+              ? [
+                  {
+                    x: 0,
+                    z: 0,
+                    height: h,
+                    effects: [...vTowerFx].map((kind) => ({ kind, tier: vTowerFxTier })),
+                    phase: 0,
+                  },
+                ]
+              : [],
           );
           if (vTowerFx.size && !vAttackStage) setAttackStage(true);
           drawViewer();
@@ -1064,7 +1093,17 @@ export function mountShowroom(data: GameData) {
       if (mvpLevel > 0) vMvpBanner.setLevel(mvpLevel);
       const h = currentObj ? towerMuzzleY(currentObj) : 1.2;
       vTowerEffects.setEntries(
-        vTowerFx.size ? [{ x: 0, z: 0, height: h, effects: [...vTowerFx], phase: 0 }] : [],
+        vTowerFx.size
+          ? [
+              {
+                x: 0,
+                z: 0,
+                height: h,
+                effects: [...vTowerFx].map((kind) => ({ kind, tier: vTowerFxTier })),
+                phase: 0,
+              },
+            ]
+          : [],
       );
       if (entry.auraEffect && !vAttackStage) setAttackStage(true);
       if (vAttackStage) {

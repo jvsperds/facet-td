@@ -15,7 +15,7 @@ import { mergeStatic, mergedCopy } from './merge';
 import { creepPartScale } from './clearance';
 import { createEffects } from './effects';
 import { createPedalEffects } from './pedals';
-import { createTowerEffects, towerEffectKinds, type TowerEffectEntry } from './tower-effects';
+import { createTowerEffects, towerEffectLevels, type TowerEffectEntry } from './tower-effects';
 import { createInstanceBatch, createTowerBatch } from './instances';
 import { createShatterPool } from './shatter';
 import { pedalHead } from './pedal-models';
@@ -845,15 +845,15 @@ export function createPieces(
       const towerFxEntries: TowerEffectEntry[] = [];
       for (const g of game.gems) {
         if (g.name.includes('shiban')) continue;
-        const kinds = towerEffectKinds(game.towerStatuses(g), g.name);
-        if (!kinds.length) continue;
+        const fx = towerEffectLevels(game.towerStatuses(g), g.name);
+        if (!fx.length) continue;
         const at = toScene(g.cell);
         const h = (cells.get(key(g.cell))?.obj.userData.muzzleY as number | undefined) ?? 1.2;
         towerFxEntries.push({
           x: at.x,
           z: at.z,
           height: h,
-          effects: kinds,
+          effects: fx,
           phase: (g.id * 0.31) % 1,
         });
       }

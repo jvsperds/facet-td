@@ -474,4 +474,18 @@ test('tower buffs, inherited auras, and debuffs render as instanced 3D effects o
   expect(disarmedFx.visible).toBe(true);
   expect(holdFx.count).toBe(1);
   expect(holdFx.visible).toBe(true);
+
+  // Extreme speed aura (Carmen-Lucia +160 AS) evolves to Tier 3 with an elevated overcharge crown.
+  game.gems.push({
+    id: 3,
+    name: 'gemtd_yijiazhishi',
+    cell: { x: 19, y: 18 },
+    cooldown: 0,
+    target: null,
+  });
+  pieces.afterStep();
+  pieces.frame(1, 0.05);
+  const overcharge = scene.getObjectByName('tower-fx-overcharge') as THREE.InstancedMesh;
+  expect(overcharge.count).toBeGreaterThanOrEqual(1);
+  expect(overcharge.visible).toBe(true);
 });
