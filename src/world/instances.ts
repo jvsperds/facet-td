@@ -21,7 +21,10 @@ function staticBucketMaterial(transparent: boolean, glossy: boolean) {
 }
 
 /** Bake one static mesh into world-space non-indexed geometry with vertex colors. */
-function bakeColored(mesh: THREE.Mesh, mat: THREE.MeshStandardMaterial | THREE.MeshLambertMaterial | THREE.MeshBasicMaterial) {
+function bakeColored(
+  mesh: THREE.Mesh,
+  mat: THREE.MeshStandardMaterial | THREE.MeshLambertMaterial | THREE.MeshBasicMaterial,
+) {
   const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
   for (const attr of Object.keys(g.attributes)) {
     if (attr !== 'position' && attr !== 'normal' && attr !== 'color') g.deleteAttribute(attr);
@@ -34,7 +37,9 @@ function bakeColored(mesh: THREE.Mesh, mat: THREE.MeshStandardMaterial | THREE.M
   const count = g.getAttribute('position').count;
   const col = new Float32Array(count * 3);
   const base = mat.color;
-  let er = 0, eg = 0, eb = 0;
+  let er = 0,
+    eg = 0,
+    eb = 0;
   if ('emissive' in mat && mat.emissive && 'emissiveIntensity' in mat) {
     const k = (mat.emissiveIntensity ?? 1) * 0.45;
     er = mat.emissive.r * k;
@@ -64,7 +69,13 @@ export function createTowerBatch(roots: readonly THREE.Object3D[]) {
   group.name = 'piece-instances';
   const staticBuckets = new Map<
     string,
-    { transparent: boolean; glossy: boolean; castShadow: boolean; receiveShadow: boolean; geos: THREE.BufferGeometry[] }
+    {
+      transparent: boolean;
+      glossy: boolean;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      geos: THREE.BufferGeometry[];
+    }
   >();
   const dynamicMeshes: THREE.Mesh[] = [];
   const ownedGeos: THREE.BufferGeometry[] = [];
@@ -157,7 +168,12 @@ export function createInstanceBatch(roots: readonly THREE.Object3D[]) {
   group.name = 'piece-instances';
   const batches = new Map<
     string,
-    { source: THREE.Mesh; meshes: THREE.Mesh[]; object?: THREE.InstancedMesh }
+    {
+      source: THREE.Mesh;
+      meshes: THREE.Mesh[];
+      roots: THREE.Object3D[];
+      object?: THREE.InstancedMesh;
+    }
   >();
 
   for (const root of roots) {
@@ -172,8 +188,13 @@ export function createInstanceBatch(roots: readonly THREE.Object3D[]) {
         object.receiveShadow ? 1 : 0,
         object.renderOrder,
       ].join(':');
-      const batch = batches.get(key) ?? { source: object, meshes: [] as THREE.Mesh[] };
+      const batch = batches.get(key) ?? {
+        source: object,
+        meshes: [] as THREE.Mesh[],
+        roots: [] as THREE.Object3D[],
+      };
       batch.meshes.push(object);
+      batch.roots.push(root);
       batches.set(key, batch);
     });
   }
@@ -191,11 +212,21 @@ export function createInstanceBatch(roots: readonly THREE.Object3D[]) {
     group.add(object);
   }
 
+  const WHITE = new THREE.Color(1, 1, 1);
   const update = () => {
     for (const batch of batches.values()) {
       const object = batch.object!;
       const arr = object.instanceMatrix.array as Float32Array;
       let dirty = false;
+      let colorDirty = false;
+      // Only tint opaque body meshes (skip translucent shadow discs).
+      const mat = batch.source.material as THREE.Material;
+      const tintable = !(
+        mat.transparent &&
+        mat.opacity < 0.5 &&
+        mat.depthWrite === false &&
+        !batch.source.userData.solid
+      );
       for (let index = 0; index < batch.meshes.length; index++) {
         const mesh = batch.meshes[index];
         mesh.updateWorldMatrix(true, false);
@@ -212,8 +243,28 @@ export function createInstanceBatch(roots: readonly THREE.Object3D[]) {
           object.setMatrixAt(index, mesh.matrixWorld);
           dirty = true;
         }
+        if (tintable) {
+          const tint = (batch.roots[index].userData.tint as THREE.Color | undefined) ?? WHITE;
+          if (object.instanceColor) {
+            const cArr = object.instanceColor.array as Float32Array;
+            const ci = index * 3;
+            if (
+              Math.abs(cArr[ci] - tint.r) > 1e-3 ||
+              Math.abs(cArr[ci + 1] - tint.g) > 1e-3 ||
+              Math.abs(cArr[ci + 2] - tint.b) > 1e-3
+            ) {
+              object.setColorAt(index, tint);
+              colorDirty = true;
+            }
+          } else if (tint !== WHITE) {
+            for (let j = 0; j < batch.meshes.length; j++) object.setColorAt(j, WHITE);
+            object.setColorAt(index, tint);
+            colorDirty = true;
+          }
+        }
       }
       if (dirty) object.instanceMatrix.needsUpdate = true;
+      if (colorDirty && object.instanceColor) object.instanceColor.needsUpdate = true;
     }
   };
   update();

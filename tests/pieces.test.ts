@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { loadData } from '../src/data';
 import { Sim } from '../src/sim/sim';
 import { createAimer } from '../src/world/aim';
+import { createMvpBanner, romanNumeral } from '../src/world/mvp-banner';
 import { createPieces, placedTower, towerModel } from '../src/world/pieces';
 import { creepModel } from '../src/world/creep-model';
 
@@ -296,4 +297,195 @@ test('placed towers are copies of one cached model that still aim on their own',
   expect(heads(a)).not.toEqual(heads(b));
   aimB.update(-5 + 10, 0, 1, true);
   heads(a).forEach((y, i) => expect(y).toBeCloseTo(heads(b)[i], 5));
+});
+
+test('invisible creeps render translucent outside true sight and 100% opaque in opal range', () => {
+  const sim = new Sim(loadData('classic'), 1);
+  const { game } = sim;
+  const scene = new THREE.Scene();
+  const pieces = createPieces(scene, game);
+  const creep = {
+    id: 42,
+    name: 'gemtd_mengzhu',
+    hp: 50,
+    maxHp: 50,
+    armor: 0,
+    speed: 3,
+    x: 20,
+    y: 20,
+    step: 0,
+    fly: false,
+    boss: false,
+    damage: 1,
+    skills: ['riki_permanent_invisibility'],
+  };
+  game.creeps = [creep];
+  pieces.afterStep();
+
+  const creepMaterials = () => {
+    const mats: THREE.Material[] = [];
+    const group = scene.getObjectByName('creep-instances');
+    group?.traverse((o) => {
+      if (o instanceof THREE.InstancedMesh && !Array.isArray(o.material)) {
+        mats.push(o.material);
+      }
+    });
+    return mats;
+  };
+
+  // Outside any True Sight tower: every creep mesh material is translucent.
+  const stealthed = creepMaterials();
+  expect(stealthed.length).toBeGreaterThan(0);
+  expect(stealthed.every((m) => m.transparent && m.opacity < 0.5)).toBe(true);
+
+  // Place an Opal (tower_true_sight) within range: creep turns 100% opaque.
+  game.gems = [{ id: 1, name: 'gemtd_e1', cell: { x: 20, y: 22 }, cooldown: 0, target: null }];
+  pieces.afterStep();
+  const revealed = creepMaterials();
+  expect(revealed.some((m) => !m.transparent && m.opacity === 1)).toBe(true);
+
+  // Move the creep out of Opal's True Sight range: translucent again.
+  creep.x = 3;
+  creep.y = 3;
+  pieces.afterStep();
+  const hiddenAgain = creepMaterials();
+  expect(hiddenAgain.length).toBeGreaterThan(0);
+  expect(hiddenAgain.every((m) => m.transparent && m.opacity < 0.5)).toBe(true);
+});
+
+test('zero-damage towers such as Asteriated Ruby do not render attack animations', () => {
+  const sim = new Sim(loadData('classic'), 1);
+  const { game } = sim;
+  const scene = new THREE.Scene();
+  const pieces = createPieces(scene, game);
+  game.gems = [
+    { id: 1, name: 'gemtd_xingcaihongbaoshi', cell: { x: 18, y: 18 }, cooldown: 0, target: 1 },
+  ];
+  game.creeps = [
+    {
+      id: 1,
+      name: 'gemtd_mengzhu',
+      hp: 50,
+      maxHp: 50,
+      armor: 0,
+      speed: 3,
+      x: 20,
+      y: 18,
+      step: 0,
+      fly: false,
+      boss: false,
+      damage: 1,
+    },
+  ];
+  game.events = [{ type: 'attack', from: 1, to: 1, damage: 0, x: 20, y: 18, via: 'attack' }];
+  pieces.afterStep();
+  pieces.frame(1, 0.05);
+  const strokes = scene.getObjectByName('combat-strokes') as THREE.Mesh;
+  const heavy = scene.getObjectByName('combat-projectiles-heavy') as THREE.InstancedMesh;
+  expect(strokes.visible).toBe(false);
+  expect(heavy.count).toBe(0);
+});
+
+test('debuffed creeps tint by status and show orbiting crystal pips for stacked debuffs', () => {
+  const sim = new Sim(loadData('classic'), 1);
+  const { game } = sim;
+  const scene = new THREE.Scene();
+  const pieces = createPieces(scene, game);
+  game.creeps = [
+    {
+      id: 7,
+      name: 'gemtd_mengzhu',
+      hp: 80,
+      maxHp: 80,
+      armor: 2,
+      speed: 3,
+      x: 18,
+      y: 18,
+      step: 0,
+      fly: false,
+      boss: false,
+      damage: 1,
+      modifiers: {
+        tower_slow1: { expires: 100, slow: -40, armor: 0 },
+        tower_du1: {
+          expires: 100,
+          slow: 0,
+          armor: 0,
+          poison: { damage: 4, next: 30, interval: 30, source: 1 },
+        },
+      },
+    },
+  ];
+  pieces.afterStep();
+  pieces.frame(1, 0.05);
+  const pips = scene.getObjectByName('creep-status-pips') as THREE.InstancedMesh;
+  expect(pips.visible).toBe(true);
+  expect(pips.count).toBe(2); // frost + poison
+  // Instance tint color is applied on the creep batch.
+  const group = scene.getObjectByName('creep-instances')!;
+  let hasInstanceTint = false;
+  group.traverse((o) => {
+    if (o instanceof THREE.InstancedMesh && o.instanceColor) hasInstanceTint = true;
+  });
+  expect(hasInstanceTint).toBe(true);
+});
+
+test('3D MVP banner formats Roman numerals I..X and upgrades to Royal flag at full stack', () => {
+  expect([1, 4, 5, 9, 10].map(romanNumeral)).toEqual(['I', 'IV', 'V', 'IX', 'X']);
+  const banner = createMvpBanner(1);
+  expect(banner.group.name).toBe('mvp-banner');
+  expect(banner.level).toBe(1);
+  expect(banner.maxed).toBe(false);
+  banner.setLevel(5);
+  expect(banner.level).toBe(5);
+  expect(banner.maxed).toBe(false);
+  banner.frame(1.5, false);
+  banner.setLevel(10);
+  expect(banner.level).toBe(10);
+  expect(banner.maxed).toBe(true);
+  banner.frame(2.0, true);
+});
+
+test('tower buffs, inherited auras, and debuffs render as instanced 3D effects on towers', () => {
+  const sim = new Sim(loadData('classic'), 1);
+  const { game } = sim;
+  const scene = new THREE.Scene();
+  const pieces = createPieces(scene, game);
+  game.gems = [
+    { id: 1, name: 'gemtd_e1', cell: { x: 18, y: 18 }, cooldown: 0, target: null },
+    {
+      id: 2,
+      name: 'gemtd_d1',
+      cell: { x: 20, y: 18 },
+      cooldown: 0,
+      target: null,
+      holdFire: true,
+      disabledUntil: 9999,
+    },
+  ];
+  pieces.afterStep();
+  pieces.frame(1, 0.05);
+  const speedFx = scene.getObjectByName('tower-fx-speed') as THREE.InstancedMesh;
+  const disarmedFx = scene.getObjectByName('tower-fx-disarmed') as THREE.InstancedMesh;
+  const holdFx = scene.getObjectByName('tower-fx-hold') as THREE.InstancedMesh;
+  expect(speedFx.count).toBeGreaterThanOrEqual(1);
+  expect(speedFx.visible).toBe(true);
+  expect(disarmedFx.count).toBe(1);
+  expect(disarmedFx.visible).toBe(true);
+  expect(holdFx.count).toBe(1);
+  expect(holdFx.visible).toBe(true);
+
+  // Extreme speed aura (Carmen-Lucia +160 AS) evolves to Tier 3 with an elevated overcharge crown.
+  game.gems.push({
+    id: 3,
+    name: 'gemtd_yijiazhishi',
+    cell: { x: 19, y: 18 },
+    cooldown: 0,
+    target: null,
+  });
+  pieces.afterStep();
+  pieces.frame(1, 0.05);
+  const overcharge = scene.getObjectByName('tower-fx-overcharge') as THREE.InstancedMesh;
+  expect(overcharge.count).toBeGreaterThanOrEqual(1);
+  expect(overcharge.visible).toBe(true);
 });

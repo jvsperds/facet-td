@@ -22,6 +22,8 @@ const VERSION = typeof __ICON_VERSION__ === 'string' ? __ICON_VERSION__ : 'dev';
 const DB = 'facet-td-icons';
 const cache = new Map<string, string>();
 const queue: string[] = [];
+/** Icons actively requested by mounted UI components: allowed to render immediately even mid-wave. */
+const urgent = new Set<string>();
 /** Icons saved by earlier visits, loaded before anything renders. */
 let stored: Promise<void> | undefined;
 /** Bumped when icons finish rendering, so components waiting on them redraw. */
@@ -189,29 +191,35 @@ const whenIdle = (run: (idle: Idle) => void) =>
     ? requestIdleCallback(run)
     : setTimeout(() => run({ timeRemaining: () => 10 }), busy() ? 500 : 60);
 
-/** One icon per callback; a deadline prevents model portraits starving during continuous play. */
+/** Drain queued icons: batch multiple while idle, and allow urgent on-screen portraits mid-wave. */
 async function drain(idle: Idle) {
   await stored;
-  // The WebGL context for icons is made in the first idle period, not mid-render.
-  // Never during a wave, and only with a real slice of idle time: a render takes several ms.
-  const free = !busy() && idle.timeRemaining() > 8;
-  if (free && studio === undefined) studio = setup();
-  const name = free ? queue.shift() : undefined;
-  if (name !== undefined && !cache.has(name)) {
+  const maxBatch = busy() ? 1 : 6;
+  let rendered = 0;
+  while (queue.length && rendered < maxBatch) {
+    const next = queue[0];
+    const isUrgent = urgent.has(next);
+    if (busy() && !isUrgent) break;
+    if (rendered > 0 && !isUrgent && idle.timeRemaining() <= 6) break;
+    if (studio === undefined) studio = setup();
+    queue.shift();
+    urgent.delete(next);
+    if (cache.has(next)) continue;
     let url = '';
     try {
-      const blob = await render(name);
+      const blob = await render(next);
       if (blob) {
         url = URL.createObjectURL(blob);
-        save(name, blob);
+        save(next, blob);
       }
     } catch {
       url = '';
     }
     if (!studio) for (const rest of queue.splice(0)) cache.set(rest, '');
-    cache.set(name, url);
-    ready.value++;
+    cache.set(next, url);
+    rendered++;
   }
+  if (rendered > 0) ready.value++;
   scheduled = false;
   if (queue.length) schedule();
   else release();
@@ -251,7 +259,8 @@ export function iconOf(name: string): string | undefined {
   const hit = cache.get(name);
   if (hit !== undefined) return hit;
   if (!start()) return '';
-  // Wanted on screen now: ahead of the prewarm queue.
+  // Wanted on screen now: ahead of the prewarm queue and marked urgent so it renders mid-wave.
+  urgent.add(name);
   const at = queue.indexOf(name);
   if (at !== 0) {
     if (at > 0) queue.splice(at, 1);
@@ -272,7 +281,7 @@ export function TowerIcon({
   portrait?: boolean;
 }) {
   void ready.value; // redraw when queued icons arrive
-  const url = iconOf(portrait ? `portrait:${name}` : name);
+  const url = iconOf(portrait ? `portrait:${name}` : name) || (portrait ? cache.get(name) : '');
   if (url)
     return <img class={`${cls} model`} src={url} alt="" aria-hidden="true" draggable={false} />;
   return <GemGlyph type={gemType(name)} class={cls} />;

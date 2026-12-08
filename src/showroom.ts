@@ -7,12 +7,26 @@ import { readTowerAbilities, type TowerAbility } from './sim/abilities';
 import { createAimer } from './world/aim';
 import { animateCreep, creepLimbs, creepModel } from './world/creep-model';
 import { attackOf, createEffects, shotStyle, type Tower as EffectTower } from './world/effects';
+import { createMvpBanner } from './world/mvp-banner';
 import { pedalHead } from './world/pedal-models';
-import { towerColor, towerModel } from './world/pieces';
+import {
+  createTowerEffects,
+  TOWER_EFFECT_CATALOG,
+  type TowerEffectKind,
+  type TowerEffectTier,
+} from './world/tower-effects';
+import {
+  creepStatusTint,
+  STATUS_COLORS,
+  towerColor,
+  towerModel,
+  towerMuzzleY,
+  type CreepStatus,
+} from './world/pieces';
 import { buildShatterGeometry, createShatterMaterial } from './world/shatter';
 import { cellKey, wallMesh, wallRaster, type Occupancy, type WallStyle } from './world/walls';
 
-type Category = 'fauna' | 'walls' | 'pedals' | 'gems' | 'combined';
+type Category = 'fauna' | 'walls' | 'pedals' | 'gems' | 'combined' | 'auras';
 type DummyMode = 'ground' | 'flying' | 'pack';
 
 const SECRET_TOWERS = [
@@ -34,6 +48,7 @@ interface AssetEntry {
   gemCode?: string;
   quality?: number;
   attackLabel?: string;
+  auraEffect?: TowerEffectKind;
   build: (variant?: number) => THREE.Object3D;
 }
 
@@ -90,7 +105,8 @@ function buildCatalog(
 ): AssetEntry[] {
   const entries: AssetEntry[] = [];
   const canAttack = (id: string) =>
-    (units[id]?.AttackCapabilities ?? 'DOTA_UNIT_CAP_RANGED_ATTACK') !== 'DOTA_UNIT_CAP_NO_ATTACK';
+    (units[id]?.AttackCapabilities ?? 'DOTA_UNIT_CAP_RANGED_ATTACK') !==
+      'DOTA_UNIT_CAP_NO_ATTACK' && Number(units[id]?.AttackDamageMax ?? 0) > 0;
 
   // 1. Cave Fauna (all 6 archetypes + flying wyrm + armored/magic demo)
   const fauna: [string, string, string, boolean, boolean][] = [
@@ -260,6 +276,27 @@ function buildCatalog(
     });
   }
 
+  // 6. Tower Auras, Buffs & Debuffs Catalog (every effect a tower can inherit or suffer)
+  for (const spec of TOWER_EFFECT_CATALOG) {
+    entries.push({
+      id: `aura:${spec.kind}`,
+      label: spec.label,
+      sub: `${spec.category.toUpperCase()} · ${spec.source}`,
+      category: 'auras',
+      towerId: 'gemtd_d1111',
+      auraEffect: spec.kind,
+      attackLabel: spec.category,
+      build: () => {
+        const root = new THREE.Group();
+        const demo = towerModel('gemtd_d1111');
+        root.add(demo);
+        const fx = createTowerEffects(root);
+        fx.setEntries([{ x: 0, z: 0, height: towerMuzzleY(demo), effects: [spec.kind], phase: 0 }]);
+        return root;
+      },
+    });
+  }
+
   return entries;
 }
 
@@ -376,6 +413,7 @@ export function mountShowroom(data: GameData) {
     ['pedals', 'Pedals'],
     ['gems', 'Basic Gems'],
     ['combined', 'Combined Towers'],
+    ['auras', 'Tower Auras & Buffs'],
   ];
   for (const [key, label] of catList) {
     const b = document.createElement('button');
@@ -472,6 +510,7 @@ export function mountShowroom(data: GameData) {
           <button class="sr-btn" id="sr-fire">Fire</button>
           <button class="sr-btn" id="sr-autofire">Auto-Fire</button>
           <button class="sr-btn" id="sr-aura">Aura / Field</button>
+          <button class="sr-btn" id="sr-mvp">MVP Banner</button>
         </div>
         <div class="sr-vgroup">
           <span class="sr-vlabel">Dummy</span>
@@ -509,6 +548,7 @@ export function mountShowroom(data: GameData) {
   const fireBtn = modal.querySelector('#sr-fire') as HTMLButtonElement;
   const autoFireBtn = modal.querySelector('#sr-autofire') as HTMLButtonElement;
   const auraBtn = modal.querySelector('#sr-aura') as HTMLButtonElement;
+  const mvpBtn = modal.querySelector('#sr-mvp') as HTMLButtonElement;
   const lowQBtn = modal.querySelector('#sr-lowq') as HTMLButtonElement;
   const reducedBtn = modal.querySelector('#sr-reduced') as HTMLButtonElement;
   const dummyBtns = [...modal.querySelectorAll<HTMLButtonElement>('[data-dummy]')];
@@ -529,6 +569,10 @@ export function mountShowroom(data: GameData) {
   setupLights(vScene);
   const vCam = new THREE.OrthographicCamera();
   const vEffects = createEffects(vScene);
+  const vTowerEffects = createTowerEffects(vScene);
+  const vMvpBanner = createMvpBanner();
+  vMvpBanner.group.visible = false;
+  vScene.add(vMvpBanner.group);
 
   // Studio floor pad + dummy target group for the tower Attack Stage.
   const attackStageGroup = new THREE.Group();
@@ -545,6 +589,24 @@ export function mountShowroom(data: GameData) {
 
   const dummyGroup = new THREE.Group();
   attackStageGroup.add(dummyGroup);
+  // Neighboring walls + allied tower shown when Aura / Field is toggled on, so terrain crust,
+  // wall/tower glaze + 3D crystals, and support-aura resonance halos can be inspected directly.
+  const auraPropsGroup = new THREE.Group();
+  auraPropsGroup.visible = false;
+  const wallPair = buildWallSnippet(
+    [
+      [10, 10],
+      [11, 10],
+    ],
+    [],
+    'bastion',
+  );
+  wallPair.position.set(-0.5, 0, -1);
+  auraPropsGroup.add(wallPair);
+  const allyTower = towerModel('gemtd_d111');
+  allyTower.position.set(1, 0, 1);
+  auraPropsGroup.add(allyTower);
+  attackStageGroup.add(auraPropsGroup);
   let dummyTargets: { pos: THREE.Vector3; limbs: THREE.Object3D[]; flying: boolean }[] = [];
 
   let visibleList: AssetEntry[] = [];
@@ -560,6 +622,10 @@ export function mountShowroom(data: GameData) {
   let vEl = 0.5;
   let vZoom = 1;
   let vImm = 0;
+  let vCreepStatuses: CreepStatus[] = [];
+  let vTowerFx = new Set<TowerEffectKind>();
+  let vTowerFxTier: TowerEffectTier = 1;
+  let statusPipGroup: THREE.Group | null = null;
   let vQuality = 1;
   let vWire = false;
   let vAnim = false;
@@ -570,6 +636,8 @@ export function mountShowroom(data: GameData) {
   let vAttackStage = false;
   let vAutoFire = false;
   let vShowAura = false;
+  const MVP_PREVIEW_LEVELS = [0, 1, 5, 9, 10] as const;
+  let vMvpIdx = 0;
   let vLowQ = false;
   let vReduced = false;
   let vDummyMode: DummyMode = 'ground';
@@ -632,17 +700,47 @@ export function mountShowroom(data: GameData) {
   function syncAuraPreview() {
     const entry = visibleList[currentIdx];
     const spec = vAttackStage && vShowAura ? activeEffectTower(entry) : null;
-    vEffects.setTowers(spec ? [spec] : []);
+    auraPropsGroup.visible = !!spec;
+    if (spec) {
+      const ally: EffectTower = {
+        id: 2,
+        x: 1,
+        z: 1,
+        color: towerColor('gemtd_d111'),
+        abilities: [],
+        name: 'gemtd_d111',
+      };
+      const blocked = [
+        { x: -1, z: -1 },
+        { x: 0, z: -1 },
+        { x: 1, z: 1 },
+        { x: 0, z: 0 },
+      ];
+      vEffects.setTowers([spec, ally], blocked);
+    } else {
+      vEffects.setTowers([]);
+    }
     vEffects.setAurasVisible(!!spec);
   }
+
+  const canTowerAttack = (id: string | null) =>
+    !!id &&
+    (units[id]?.AttackCapabilities ?? 'DOTA_UNIT_CAP_RANGED_ATTACK') !==
+      'DOTA_UNIT_CAP_NO_ATTACK' &&
+    Number(units[id]?.AttackDamageMax ?? 0) > 0;
 
   function fireShowroomShot() {
     const entry = visibleList[currentIdx];
     const spec = activeEffectTower(entry);
-    if (!spec || !dummyTargets.length) return;
-    const muzzle = new THREE.Vector3(0, 1.2, 0);
+    if (!spec || !canTowerAttack(spec.name ?? null) || !dummyTargets.length) return;
+    const muzzleY = currentObj ? towerMuzzleY(currentObj) : 1.2;
+    const muzzle = new THREE.Vector3(0, muzzleY, 0);
     const primary = dummyTargets[0].pos;
     vEffects.hit('attack', spec, muzzle, primary.clone(), false);
+    const hasSplash = spec.abilities.some((a) => a.kind === 'splash');
+    if (hasSplash && dummyTargets.length > 1) {
+      vEffects.hit('splash', spec, muzzle, dummyTargets[1].pos.clone(), false);
+    }
     const hasSplit = spec.abilities.some((a) => a.kind === 'split');
     if (hasSplit && dummyTargets.length > 1) {
       for (let i = 1; i < dummyTargets.length; i++) {
@@ -700,6 +798,8 @@ export function mountShowroom(data: GameData) {
         animateCreep(d.limbs, attackClock, d.flying, !vReduced && vSpeed > 0);
       }
       const t0 = performance.now();
+      if (vMvpBanner.group.visible) vMvpBanner.frame(attackClock, vReduced);
+      vTowerEffects.frame(dt, vReduced);
       vEffects.frame(dt, vReduced, vCam);
       drawViewer();
       const frameMs = performance.now() - t0;
@@ -810,10 +910,51 @@ export function mountShowroom(data: GameData) {
       applyWire(currentObj, false);
       vScene.remove(currentObj);
     }
+    if (statusPipGroup) {
+      vScene.remove(statusPipGroup);
+      statusPipGroup = null;
+    }
     if (currentDisc) vScene.remove(currentDisc);
-    currentObj = entry.build(entry.isCreep ? vImm : entry.gemCode ? vQuality : 0);
+    currentObj = entry.auraEffect
+      ? towerModel('gemtd_d1111')
+      : entry.build(entry.isCreep ? vImm : entry.gemCode ? vQuality : 0);
+    if (entry.auraEffect && entry !== prevEntry) {
+      vTowerFx = new Set([entry.auraEffect]);
+    } else if (!entry.towerId) {
+      vTowerFx.clear();
+    }
     currentLimbs = entry.isCreep ? creepLimbs(currentObj) : [];
     currentAimer = entry.towerId ? createAimer(currentObj) : null;
+    if (entry.isCreep && vCreepStatuses.length) {
+      const tint = creepStatusTint(vCreepStatuses, 0, new THREE.Color(), true);
+      currentObj.traverse((o) => {
+        if (!(o instanceof THREE.Mesh) || Array.isArray(o.material)) return;
+        const mat = o.material as THREE.MeshStandardMaterial;
+        if (mat.transparent && mat.opacity < 0.5) return;
+        const cloned = mat.clone();
+        cloned.color.multiply(tint);
+        o.material = cloned;
+      });
+      const b = new THREE.Box3().setFromObject(currentObj);
+      statusPipGroup = new THREE.Group();
+      const n = vCreepStatuses.length;
+      const r = n === 1 ? 0 : 0.24;
+      vCreepStatuses.forEach((st, i) => {
+        const ang = (i * Math.PI * 2) / n;
+        const pip = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.085, 0).scale(0.75, 1.55, 0.75),
+          new THREE.MeshStandardMaterial({
+            color: STATUS_COLORS[st],
+            flatShading: true,
+            roughness: 0.2,
+            metalness: 0.15,
+          }),
+        );
+        pip.position.set(Math.cos(ang) * r, b.max.y + 0.14, Math.sin(ang) * r);
+        statusPipGroup!.add(pip);
+      });
+      vScene.add(statusPipGroup);
+    }
     vScene.add(currentObj);
     applyWire(currentObj, vWire);
 
@@ -848,14 +989,83 @@ export function mountShowroom(data: GameData) {
         };
         immBar.append(b);
       });
-    } else if (entry.gemCode) {
-      for (let q = 1; q <= 6; q++) {
+      const statusPresets: [string, CreepStatus[]][] = [
+        ['Frost', ['frost']],
+        ['Poison', ['poison']],
+        ['Burn', ['burn']],
+        ['Shred', ['shred']],
+        ['Stun', ['stun']],
+        ['Frost+Poison', ['frost', 'poison']],
+      ];
+      for (const [label, list] of statusPresets) {
+        const active =
+          vCreepStatuses.length === list.length &&
+          list.every((s, idx) => vCreepStatuses[idx] === s);
         const b = document.createElement('button');
-        b.className = `sr-btn ${vQuality === q ? 'active' : ''}`;
-        b.textContent = `Q${q}`;
+        b.className = `sr-btn ${active ? 'active' : ''}`;
+        b.textContent = label;
         b.onclick = () => {
-          vQuality = q;
+          vCreepStatuses = active ? [] : [...list];
           loadViewer(currentIdx);
+        };
+        immBar.append(b);
+      }
+    } else if (entry.gemCode || entry.towerId) {
+      if (entry.gemCode) {
+        for (let q = 1; q <= 6; q++) {
+          const b = document.createElement('button');
+          b.className = `sr-btn ${vQuality === q ? 'active' : ''}`;
+          b.textContent = `Q${q}`;
+          b.onclick = () => {
+            vQuality = q;
+            loadViewer(currentIdx);
+          };
+          immBar.append(b);
+        }
+      }
+      // Tier I / II / III switcher for evolving tower auras
+      const tierLabels: [TowerEffectTier, string][] = [
+        [1, 'Tier I'],
+        [2, 'Tier II'],
+        [3, 'Tier III'],
+      ];
+      for (const [tierVal, label] of tierLabels) {
+        const b = document.createElement('button');
+        b.className = `sr-btn ${vTowerFxTier === tierVal ? 'active' : ''}`;
+        b.textContent = label;
+        b.title = `Preview tower auras at ${label}`;
+        b.onclick = () => {
+          vTowerFxTier = tierVal;
+          loadViewer(currentIdx);
+        };
+        immBar.append(b);
+      }
+      // Interactive multi-effect stacker: toggle any combination of tower buffs, auras & debuffs.
+      for (const spec of TOWER_EFFECT_CATALOG) {
+        const b = document.createElement('button');
+        b.className = `sr-btn ${vTowerFx.has(spec.kind) ? 'active' : ''}`;
+        b.textContent = spec.label.split(' ')[0];
+        b.title = `${spec.label} (${spec.source}) — ${spec.description}`;
+        b.onclick = () => {
+          if (vTowerFx.has(spec.kind)) vTowerFx.delete(spec.kind);
+          else vTowerFx.add(spec.kind);
+          b.classList.toggle('active', vTowerFx.has(spec.kind));
+          const h = currentObj ? towerMuzzleY(currentObj) : 1.2;
+          vTowerEffects.setEntries(
+            vTowerFx.size
+              ? [
+                  {
+                    x: 0,
+                    z: 0,
+                    height: h,
+                    effects: [...vTowerFx].map((kind) => ({ kind, tier: vTowerFxTier })),
+                    phase: 0,
+                  },
+                ]
+              : [],
+          );
+          if (vTowerFx.size && !vAttackStage) setAttackStage(true);
+          drawViewer();
         };
         immBar.append(b);
       }
@@ -865,14 +1075,43 @@ export function mountShowroom(data: GameData) {
     scrubInput.style.display = entry.isCreep ? '' : 'none';
 
     const isTower = !!entry.towerId;
+    const hasAttack = canTowerAttack(towerId);
     attackBar.classList.toggle('open', isTower);
+    fireBtn.style.display = hasAttack ? '' : 'none';
+    autoFireBtn.style.display = hasAttack ? '' : 'none';
+    if (!hasAttack && vAutoFire) {
+      vAutoFire = false;
+      autoFireBtn.classList.remove('active');
+    }
     if (!isTower) {
+      vMvpBanner.group.visible = false;
+      vTowerEffects.clear();
       if (vAttackStage) setAttackStage(false);
-    } else if (vAttackStage) {
-      vEffects.clear();
-      pendingDots = [];
-      syncAuraPreview();
-      nextFireAt = attackClock + 0.08;
+    } else {
+      const mvpLevel = MVP_PREVIEW_LEVELS[vMvpIdx];
+      vMvpBanner.group.visible = mvpLevel > 0;
+      if (mvpLevel > 0) vMvpBanner.setLevel(mvpLevel);
+      const h = currentObj ? towerMuzzleY(currentObj) : 1.2;
+      vTowerEffects.setEntries(
+        vTowerFx.size
+          ? [
+              {
+                x: 0,
+                z: 0,
+                height: h,
+                effects: [...vTowerFx].map((kind) => ({ kind, tier: vTowerFxTier })),
+                phase: 0,
+              },
+            ]
+          : [],
+      );
+      if (entry.auraEffect && !vAttackStage) setAttackStage(true);
+      if (vAttackStage) {
+        vEffects.clear();
+        pendingDots = [];
+        syncAuraPreview();
+        nextFireAt = attackClock + 0.08;
+      }
     }
     drawViewer();
   }
@@ -1034,6 +1273,25 @@ export function mountShowroom(data: GameData) {
     auraBtn.classList.toggle('active', vShowAura);
     if (vShowAura && !vAttackStage) setAttackStage(true);
     syncAuraPreview();
+    drawViewer();
+  };
+  mvpBtn.onclick = () => {
+    vMvpIdx = (vMvpIdx + 1) % MVP_PREVIEW_LEVELS.length;
+    const lvl = MVP_PREVIEW_LEVELS[vMvpIdx];
+    const labels: Record<number, string> = {
+      0: 'MVP Banner',
+      1: 'MVP: I',
+      5: 'MVP: V',
+      9: 'MVP: IX',
+      10: 'MVP: X (Royal)',
+    };
+    mvpBtn.classList.toggle('active', lvl > 0);
+    mvpBtn.textContent = labels[lvl];
+    vMvpBanner.group.visible = lvl > 0;
+    if (lvl > 0) {
+      vMvpBanner.setLevel(lvl);
+      if (!vAttackStage) setAttackStage(true);
+    }
     drawViewer();
   };
   lowQBtn.onclick = () => {

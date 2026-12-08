@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { TowerAbility } from '../sim/abilities';
 import { BOARD_SIZE } from '../sim/board';
-import type { HitVia } from '../sim/game';
+import { isBasicGem, qualityOf, type HitVia } from '../sim/game';
 import { createParticlePool, type ParticlePreset } from './particles';
 import { createStrokes } from './strokes';
 import { toCell } from './view';
@@ -64,8 +64,8 @@ const ATTACK: Record<string, [AttackStyle, string]> = {
   gemtd_juxingfenhongzuanshi: ['laguna', '#ff5fd2'], // Huge Pink Diamond
   gemtd_jixueshi: ['zap', '#ff5a4a'], // Bloodstone
   gemtd_gudaidejixueshi: ['zap', '#ff8a3a'], // Antique Bloodstone
-  gemtd_you238: ['glob', '#b6ff3a'], // Uranium-238
-  gemtd_you235: ['glob', '#ffe23a'], // Uranium-235
+  gemtd_you238: ['shard', '#b6ff3a'], // Uranium-238
+  gemtd_you235: ['line', '#ffe23a'], // Uranium-235
   gemtd_shuaibiankaipayou: ['ray', '#4fd8ff'], // Depleted Kyparium
   gemtd_xuehonghuoshan: ['glob', '#ff5a1a'], // Volcano
   gemtd_shenhaizhenzhu: ['orb', '#f4f0d0'], // Deepsea Pearl
@@ -89,6 +89,7 @@ const ATTACK: Record<string, [AttackStyle, string]> = {
   gemtd_xiameishi: ['zap', '#ffd040'], // Fantastic Miss Shrimp
   gemtd_ranshaozhishi: ['orb', '#6fc0ff'], // The Burning Stone
   gemtd_geluanshi: ['ray', '#fff0c0'], // Geluanshi
+  gemtd_zhenjiazhishi: ['orb', '#e3e7f0'], // Truth/Falsehood Stone
 };
 /** A combined or special tower's GemTD attack style and colour; basic gems have none. */
 export const attackOf = (name: string) => ATTACK[name] ?? null;
@@ -164,7 +165,7 @@ const MOTE_MOTION: Record<GroundFamily, [height: number, period: number]> = {
 export const fieldLevel = (name: string) => Math.min(3, Number(/(\d+)$/.exec(name)?.[1] ?? 1));
 
 /** Height of the field glaze band on walls and tower bases, in cells. */
-const GLAZE_HEIGHT = 0.12;
+const GLAZE_HEIGHT = 0.36;
 
 /**
  * An open octagonal band hugging a wall or turret footprint (a cell with its corners cut, the
@@ -185,8 +186,7 @@ function sideBand(width: number, height: number, sides: 4 | 8) {
 }
 
 /**
- * Burn: scorched ground. Two octaves of tileable value noise pick subtle warm ash tones. The
- * colour is baked in (the level tint only deepens it); edges wrap so cells join seamlessly.
+ * Burn: charred obsidian rock split by glowing molten lava fissures. Edges wrap seamlessly.
  */
 function burnPixels() {
   const N = 16;
@@ -215,14 +215,16 @@ function burnPixels() {
   for (let y = 0; y < N; y++)
     for (let x = 0; x < N; x++) {
       const n = noise(x, y);
+      // Narrow ridge bands around n ≈ 0.52 read as glowing magma fissures through charred stone.
+      const crack = Math.abs(n - 0.52);
       const [r, g, b, a] =
-        n > 0.72
-          ? [238, 180, 135, 0.2]
-          : n > 0.58
-            ? [229, 159, 120, 0.16]
-            : n > 0.44
-              ? [216, 143, 111, 0.12]
-              : [207, 138, 112, 0.08];
+        crack < 0.045
+          ? [255, 195, 95, 0.2]
+          : crack < 0.095
+            ? [245, 115, 45, 0.16]
+            : n > 0.68
+              ? [180, 95, 65, 0.11]
+              : [95, 55, 48, 0.08];
       px.set([r, g, b, Math.round(a * 255)], (y * N + x) * 4);
     }
   return px;
@@ -244,22 +246,21 @@ export function fieldTexturePixels(family: GroundFamily) {
     px[i] = px[i + 1] = px[i + 2] = Math.round(value * 255);
     px[i + 3] = Math.round(alpha * 255);
   };
-  // Base: a faint mottled layer over the whole cell.
+  // Base: crystalline rime or etched stone wash across the cell.
   for (let y = 0; y < N; y++)
     for (let x = 0; x < N; x++) {
       const r = rand();
       if (family === 'frost')
-        set(x, y, 0.9 + r * 0.1, 0.1 + r * 0.14); // rime
-      else set(x, y, 0.75 + r * 0.25, 0.1 + r * 0.14); // stain
+        set(x, y, 0.88 + r * 0.12, 0.22 + r * 0.18); // glacial rime
+      else set(x, y, 0.72 + r * 0.28, 0.2 + r * 0.16); // corroded stone
     }
-  // Pattern: random walks (crystal branches) or blotches (pits). Edges wrap so
-  // neighbouring cells read as one surface.
-  const walks = family === 'shred' ? 0 : 4;
+  // Pattern: crisp branching ice veins (frost) or glowing acid fractures (shred).
+  const walks = family === 'frost' ? 6 : 4;
   for (let w = 0; w < walks; w++) {
     let x = Math.floor(rand() * N);
     let y = Math.floor(rand() * N);
-    for (let step = 0; step < 9; step++) {
-      set(x, y, 1, 0.4); // ice branch
+    for (let step = 0; step < 10; step++) {
+      set(x, y, 1, family === 'frost' ? 0.65 : 0.55);
       const d = Math.floor(rand() * 4);
       x += [1, -1, 0, 0][d] + (family === 'frost' ? [0, 0, 1, -1][d] : 0);
       y += [0, 0, 1, -1][d];
@@ -275,11 +276,11 @@ export function fieldTexturePixels(family: GroundFamily) {
         [0, 1],
         [1, 1],
       ])
-        set(cx + dx, cy + dy, 0.6, 0.4); // pit
-      set(cx - 1, cy, 1, 0.35); // pit rim
+        set(cx + dx, cy + dy, 0.55, 0.52); // etched pit
+      set(cx - 1, cy, 1, 0.55); // glowing rim
     }
   if (family === 'frost')
-    for (let n = 0; n < 12; n++) set(Math.floor(rand() * N), Math.floor(rand() * N), 1, 0.5); // glint
+    for (let n = 0; n < 16; n++) set(Math.floor(rand() * N), Math.floor(rand() * N), 1, 0.78); // ice facet glint
   return px;
 }
 const AURA_PERIOD = { support: 2.6, burn: 1.4, frost: 3.2, shred: 2.2 };
@@ -389,6 +390,10 @@ type Effect = {
   shot: ShotStyle | null;
   /** GemTD attack style, for combined and special towers. */
   style?: AttackStyle;
+  /** Basic gem family code ('d'|'b'|'y'|'r'|'g'|'q'|'p'|'e') for silhouette/glint identity. */
+  gemFamily?: string;
+  /** Quality scale factor (Q1..Q6) for basic gems (1 for combined/special). */
+  qScale: number;
   /** The bright inner colour of a styled attack. */
   core?: THREE.Color;
   impact: ImpactStyle;
@@ -412,31 +417,183 @@ export type Tower = {
   name?: string;
 };
 
+/** Merge mixed indexed/non-indexed parts into one flat-shaded non-indexed crystal geometry. */
+function mergeFaceted(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const norm = parts.map((geo) => {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    g.deleteAttribute('uv');
+    g.computeVertexNormals();
+    return g;
+  });
+  return mergeGeometries(norm);
+}
+
 const shotGeometry: Record<Exclude<ShotStyle, 'bolt'>, () => THREE.BufferGeometry> = {
-  shard: () => new THREE.OctahedronGeometry(0.17),
-  frost: () => new THREE.ConeGeometry(0.1, 0.46, 6).rotateX(Math.PI / 2),
-  venom: () => new THREE.SphereGeometry(0.15, 10, 8),
-  heavy: () => new THREE.IcosahedronGeometry(0.25),
-  arrow: () => new THREE.BoxGeometry(0.06, 0.06, 0.56),
-  shred: () => new THREE.OctahedronGeometry(0.26).scale(1, 0.3, 1),
-};
-const impactGeometry: Record<Exclude<ImpactStyle, 'none'>, () => THREE.BufferGeometry> = {
-  ring: () => new THREE.RingGeometry(0.7, 1, 16).rotateX(-Math.PI / 2),
-  // Six-spoke snowflake lying flat.
-  flake: () =>
-    mergeGeometries(
-      [0, 1, 2].map((i) => new THREE.BoxGeometry(1, 0.04, 0.12).rotateY((i * Math.PI) / 3)),
-    ),
-  puff: () => new THREE.IcosahedronGeometry(0.5, 1),
-  wave: () => new THREE.RingGeometry(0.92, 1, 40).rotateX(-Math.PI / 2),
-  // Four splinters pointing out from the hit.
-  shards: () =>
-    mergeGeometries(
-      [0, 1, 2, 3].map((i) =>
-        new THREE.ConeGeometry(0.12, 0.6, 4)
+  // Cut 4-sided bipyramid crystal spearhead pointing along +Z.
+  shard: () =>
+    mergeFaceted([
+      new THREE.ConeGeometry(0.14, 0.42, 4).rotateX(Math.PI / 2).translate(0, 0, 0.14),
+      new THREE.ConeGeometry(0.14, 0.22, 4).rotateX(-Math.PI / 2).translate(0, 0, -0.18),
+    ]),
+  // 6-faceted icicle lance with swept crystal tail fins.
+  frost: () =>
+    mergeFaceted([
+      new THREE.ConeGeometry(0.1, 0.56, 6).rotateX(Math.PI / 2).translate(0, 0, 0.08),
+      new THREE.ConeGeometry(0.16, 0.24, 4).rotateX(-Math.PI / 2).translate(0, 0, -0.18),
+    ]),
+  // Clustered 3-crystal toxic geode (no smooth spheres).
+  venom: () =>
+    mergeFaceted([
+      new THREE.OctahedronGeometry(0.16, 0).scale(0.9, 1.2, 0.9),
+      new THREE.ConeGeometry(0.08, 0.26, 4).rotateZ(0.65).translate(0.1, 0.06, 0.04),
+      new THREE.ConeGeometry(0.07, 0.22, 4)
+        .rotateZ(-0.7)
+        .rotateX(0.4)
+        .translate(-0.09, -0.04, -0.05),
+    ]),
+  // Jagged faceted magma boulder with protruding crystal spikes.
+  heavy: () =>
+    mergeFaceted([
+      new THREE.IcosahedronGeometry(0.22, 0),
+      new THREE.ConeGeometry(0.09, 0.28, 4).rotateZ(0.6).translate(0.14, 0.12, 0),
+      new THREE.ConeGeometry(0.08, 0.24, 4).rotateX(-0.7).translate(-0.1, 0.08, -0.12),
+      new THREE.ConeGeometry(0.08, 0.22, 4).rotateZ(-0.9).translate(-0.08, -0.12, 0.1),
+    ]),
+  // Chiseled crystal bolt with pointed tip and angular tail fletching.
+  arrow: () =>
+    mergeFaceted([
+      new THREE.ConeGeometry(0.065, 0.48, 4).rotateX(Math.PI / 2).translate(0, 0, 0.14),
+      new THREE.ConeGeometry(0.13, 0.2, 4).rotateX(-Math.PI / 2).translate(0, 0, -0.18),
+    ]),
+  // Spinning 4-blade crystal chakram / faceted saw-star.
+  shred: () =>
+    mergeFaceted([
+      new THREE.OctahedronGeometry(0.14, 0).scale(1, 0.35, 1),
+      ...[0, 1, 2, 3].map((i) =>
+        new THREE.ConeGeometry(0.07, 0.28, 4)
           .rotateZ(-Math.PI / 2)
-          .translate(0.45, 0, 0)
+          .translate(0.2, 0, 0)
+          .rotateY((i * Math.PI) / 2),
+      ),
+    ]),
+};
+/**
+ * A directional faceted cleave crescent lying flat in XZ, sweeping along +Z (away from the
+ * attacker) so impacts read as a kinetic cleave wave rather than a symmetrical circle/hex bloom.
+ */
+function cleaveArcGeometry(
+  innerR: number,
+  outerR: number,
+  halfAngle: number,
+  segments: number,
+  spikes = 0,
+): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const positions: number[] = [];
+  for (let i = 0; i < segments; i++) {
+    const u0 = -1 + (2 * i) / segments;
+    const u1 = -1 + (2 * (i + 1)) / segments;
+    const a0 = u0 * halfAngle;
+    const a1 = u1 * halfAngle;
+    // Taper thickness smoothly to razor tips at both ends of the crescent.
+    const t0 = Math.max(0.02, Math.cos((u0 * Math.PI) / 2));
+    const t1 = Math.max(0.02, Math.cos((u1 * Math.PI) / 2));
+    const rOut0 = outerR * (0.86 + 0.14 * t0);
+    const rOut1 = outerR * (0.86 + 0.14 * t1);
+    const rIn0 = rOut0 - (outerR - innerR) * t0;
+    const rIn1 = rOut1 - (outerR - innerR) * t1;
+
+    const ix0 = Math.sin(a0) * rIn0;
+    const iz0 = Math.cos(a0) * rIn0;
+    const ox0 = Math.sin(a0) * rOut0;
+    const oz0 = Math.cos(a0) * rOut0;
+    const ox1 = Math.sin(a1) * rOut1;
+    const oz1 = Math.cos(a1) * rOut1;
+    const ix1 = Math.sin(a1) * rIn1;
+    const iz1 = Math.cos(a1) * rIn1;
+
+    // Raised bevel ridge along the leading edge for 3D faceted feel.
+    positions.push(
+      ix0,
+      0,
+      iz0,
+      ox0,
+      0.04,
+      oz0,
+      ox1,
+      0.04,
+      oz1,
+      ix0,
+      0,
+      iz0,
+      ox1,
+      0.04,
+      oz1,
+      ix1,
+      0,
+      iz1,
+    );
+  }
+  const blade = new THREE.BufferGeometry();
+  blade.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  blade.computeVertexNormals();
+  parts.push(blade);
+
+  for (let k = 0; k < spikes; k++) {
+    const u = spikes === 1 ? 0 : -0.62 + (1.24 * k) / (spikes - 1);
+    const a = u * halfAngle;
+    const spikeLen = 0.28 * (1 - Math.abs(u) * 0.35);
+    const cone = new THREE.ConeGeometry(0.09, spikeLen, 3)
+      .rotateX(Math.PI / 2)
+      .translate(0, 0.03, outerR + spikeLen * 0.45)
+      .rotateY(a);
+    parts.push(cone);
+  }
+  return mergeFaceted(parts);
+}
+
+const impactGeometry: Record<Exclude<ImpactStyle, 'none'>, () => THREE.BufferGeometry> = {
+  // Subtle crisp 4-point faceted crystal flash at a single-target impact point (not a cleave sweep).
+  ring: () =>
+    mergeFaceted(
+      [0, 1, 2, 3].map((i) =>
+        new THREE.ConeGeometry(0.08, 0.34, 4)
+          .rotateZ(-Math.PI / 2)
+          .translate(0.18, 0, 0)
           .rotateY((i * Math.PI) / 2 + Math.PI / 4),
+      ),
+    ),
+  // Six-spoke crystal snowflake lying flat with faceted center prism.
+  flake: () =>
+    mergeFaceted([
+      ...[0, 1, 2].map((i) => new THREE.BoxGeometry(1.1, 0.05, 0.11).rotateY((i * Math.PI) / 3)),
+      new THREE.OctahedronGeometry(0.22, 0).scale(1, 0.35, 1),
+    ]),
+  // Expanding cluster of 4 angled faceted venom crystal spores.
+  puff: () =>
+    mergeFaceted(
+      [0, 1, 2, 3].map((i) =>
+        new THREE.OctahedronGeometry(0.2, 0)
+          .scale(0.8, 1.35, 0.8)
+          .rotateZ(0.45)
+          .translate(0.28, 0.08 * (i % 2), 0)
+          .rotateY((i * Math.PI) / 2 + 0.35),
+      ),
+    ),
+  // Wide directional cleave shockwave arc for splash attacks (sweeps forward past the target).
+  wave: () =>
+    mergeFaceted([
+      cleaveArcGeometry(0.76, 1.0, Math.PI * 0.48, 8, 5),
+      cleaveArcGeometry(0.54, 0.64, Math.PI * 0.36, 6, 0),
+    ]),
+  // Six sharp crystal splinters bursting outward from the hit.
+  shards: () =>
+    mergeFaceted(
+      [0, 1, 2, 3, 4, 5].map((i) =>
+        new THREE.ConeGeometry(0.11, 0.62, 4)
+          .rotateZ(-Math.PI / 2)
+          .translate(0.46, 0, 0)
+          .rotateY((i * Math.PI) / 3 + Math.PI / 6),
       ),
     ),
 };
@@ -474,7 +631,7 @@ void main() {
   vColor = aColor;
   vAlpha = 0.35 * sin(t * 3.14159265);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
-  gl_PointSize = max(1.5, 2.0 * uPixelRatio);
+  gl_PointSize = max(2.2, 3.4 * uPixelRatio);
 }`;
 
 const fieldMoteFragmentShader = /* glsl */ `
@@ -482,10 +639,56 @@ varying vec3 vColor;
 varying float vAlpha;
 
 void main() {
-  if (vAlpha <= 0.005) discard;
-  gl_FragColor = vec4(vColor, vAlpha);
+  vec2 uv = abs(gl_PointCoord * 2.0 - 1.0);
+  float d = 1.0 - (uv.x + uv.y);
+  if (d <= 0.0 || vAlpha <= 0.005) discard;
+  vec3 col = mix(vColor, vec3(1.0), d * 0.45);
+  gl_FragColor = vec4(col, vAlpha * 1.45 * d);
   #include <colorspace_fragment>
 }`;
+
+const MAX_FIELD_CRYSTALS = 1024;
+
+/** 3D faceted crystal formations that sprout on nearby walls, towers and terrain in a field. */
+function fieldCrystalGeometry(family: GroundFamily): THREE.BufferGeometry {
+  if (family === 'frost') {
+    // Three angled hexagonal icicle spires jutting out like glacial rime.
+    return mergeFaceted([
+      new THREE.ConeGeometry(0.06, 0.34, 6).translate(0, 0.17, 0),
+      new THREE.ConeGeometry(0.045, 0.24, 6).rotateZ(0.45).translate(0.07, 0.11, 0.03),
+      new THREE.ConeGeometry(0.04, 0.2, 6)
+        .rotateZ(-0.5)
+        .rotateX(0.35)
+        .translate(-0.06, 0.09, -0.04),
+    ]);
+  }
+  if (family === 'burn') {
+    // Jagged volcanic magma/ember spikes erupting from scorched fissures.
+    return mergeFaceted([
+      new THREE.ConeGeometry(0.075, 0.26, 4).rotateZ(0.18).translate(0, 0.13, 0),
+      new THREE.ConeGeometry(0.055, 0.18, 4).rotateZ(-0.48).translate(-0.07, 0.08, 0.04),
+      new THREE.OctahedronGeometry(0.065, 0).translate(0.06, 0.05, -0.04),
+    ]);
+  }
+  // Shred: fractured angular acid-crystal wedges.
+  return mergeFaceted([
+    new THREE.ConeGeometry(0.06, 0.26, 3).rotateZ(0.35).translate(0.02, 0.12, 0),
+    new THREE.ConeGeometry(0.05, 0.2, 3).rotateZ(-0.55).rotateY(1.1).translate(-0.06, 0.09, 0.02),
+  ]);
+}
+
+/** Octagonal bevelled crystal resonance collar + 4 cardinal prism pips for buffed allied towers. */
+function buffedHaloGeometry(): THREE.BufferGeometry {
+  return mergeFaceted([
+    new THREE.RingGeometry(0.52, 0.62, 8).rotateX(-Math.PI / 2),
+    ...[0, 1, 2, 3].map((i) =>
+      new THREE.OctahedronGeometry(0.075, 0)
+        .scale(0.8, 1.5, 0.8)
+        .translate(0.58, 0.09, 0)
+        .rotateY((i * Math.PI) / 2 + Math.PI / 4),
+    ),
+  ]);
+}
 
 const colorCache = new Map<string, THREE.Color>();
 function cachedColor(hex: string) {
@@ -514,7 +717,23 @@ function burstForShot(style: ShotStyle): ParticlePreset {
   }
 }
 
-function burstForAttack(kind: AttackStyle): ParticlePreset {
+function burstForAttack(kind: AttackStyle, abilities: readonly TowerAbility[]): ParticlePreset {
+  if (abilities.some((a) => a.kind === 'trait' && a.name === 'tower_chain_frost')) return 'frost';
+  if (abilities.some((a) => a.kind === 'field' && !a.ally && groundFamily(a) === 'frost'))
+    return 'frost';
+  if (abilities.some((a) => a.kind === 'slow')) return 'frost';
+  if (abilities.some((a) => a.kind === 'poison')) return 'venom';
+  if (abilities.some((a) => a.kind === 'field' && !a.ally && groundFamily(a) === 'burn'))
+    return 'ember';
+  if (
+    abilities.some(
+      (a) =>
+        a.kind === 'armor' ||
+        (a.kind === 'field' && !a.ally && groundFamily(a) === 'shred') ||
+        (a.kind === 'hit-effect' && (a.properties.MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS ?? 0) < 0),
+    )
+  )
+    return 'splinter';
   switch (kind) {
     case 'glob':
       return 'venom';
@@ -527,6 +746,44 @@ function burstForAttack(kind: AttackStyle): ParticlePreset {
   }
 }
 
+function impactForAttack(kind: AttackStyle, abilities: readonly TowerAbility[]): ImpactStyle {
+  if (!PROJECTILE.has(kind)) return 'none';
+  if (
+    abilities.some((a) => a.kind === 'slow') ||
+    abilities.some((a) => a.kind === 'field' && !a.ally && groundFamily(a) === 'frost')
+  )
+    return 'flake';
+  if (abilities.some((a) => a.kind === 'poison')) return 'puff';
+  if (
+    abilities.some(
+      (a) =>
+        a.kind === 'armor' ||
+        (a.kind === 'field' && !a.ally && groundFamily(a) === 'shred') ||
+        (a.kind === 'hit-effect' && (a.properties.MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS ?? 0) < 0),
+    )
+  )
+    return 'shards';
+  return 'ring';
+}
+
+function isChainLightning(abilities: readonly TowerAbility[]) {
+  return abilities.some((a) => a.kind === 'script' && LIGHTNING.has(a.fn));
+}
+
+function isChainFrost(abilities: readonly TowerAbility[]) {
+  return abilities.some((a) => a.kind === 'trait' && a.name === 'tower_chain_frost');
+}
+
+function basicGemMeta(name?: string) {
+  if (!name || !isBasicGem(name)) return null;
+  const quality = qualityOf(name);
+  return {
+    family: name[6].toLowerCase(),
+    quality,
+    qScale: 0.78 + (quality - 1) * 0.11,
+  };
+}
+
 export function createEffects(scene: THREE.Scene) {
   const effects: Effect[] = [];
   // Fixed instance buffers per style keep dense volleys bounded without per-frame allocations.
@@ -536,7 +793,11 @@ export function createEffects(scene: THREE.Scene) {
       style,
       instanced(
         make(),
-        new THREE.MeshBasicMaterial(),
+        new THREE.MeshStandardMaterial({
+          flatShading: true,
+          roughness: 0.24,
+          metalness: 0.14,
+        }),
         style === 'shard' ? 'combat-projectiles' : `combat-projectiles-${style}`,
       ),
     ]),
@@ -549,7 +810,7 @@ export function createEffects(scene: THREE.Scene) {
         new THREE.MeshBasicMaterial({
           side: THREE.DoubleSide,
           transparent: true,
-          opacity: style === 'wave' ? 0.4 : 0.75,
+          opacity: style === 'wave' ? 0.18 : style === 'ring' ? 0.32 : 0.55,
           depthWrite: false,
         }),
         style === 'ring' ? 'combat-impacts' : `combat-impacts-${style}`,
@@ -571,14 +832,32 @@ export function createEffects(scene: THREE.Scene) {
   let fingerSegments = 18;
   let lagunaSegments = 10;
 
-  // Aura rings: a faint fill, a rim and a travelling pulse per ring, all instanced by family
-  // (three draws per family in use), rebuilt when the towers change.
+  // Aura rings: an octagonal crystal rim, subtle fill and travelling pulse per ring, plus a
+  // breathing resonance halo around every allied tower standing inside a support aura.
   const auraGroup = new THREE.Group();
   auraGroup.name = 'tower-auras';
   scene.add(auraGroup);
-  const ringGeometry = new THREE.RingGeometry(0.985, 1, 24).rotateX(-Math.PI / 2);
-  const discGeometry = new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2);
-  const pulseGeometry = new THREE.RingGeometry(0.99, 1, 24).rotateX(-Math.PI / 2);
+  const ringGeometry = new THREE.RingGeometry(0.982, 1, 8).rotateX(-Math.PI / 2);
+  const discGeometry = new THREE.CircleGeometry(1, 8).rotateX(-Math.PI / 2);
+  const pulseGeometry = new THREE.RingGeometry(0.986, 1, 8).rotateX(-Math.PI / 2);
+  const buffedHalo = new THREE.InstancedMesh(
+    buffedHaloGeometry(),
+    new THREE.MeshBasicMaterial({
+      color: AURA_COLOR.support,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+    MAX_AURAS,
+  );
+  buffedHalo.name = 'aura-buffed-towers';
+  buffedHalo.count = 0;
+  buffedHalo.visible = false;
+  buffedHalo.renderOrder = 3;
+  buffedHalo.frustumCulled = false;
+  auraGroup.add(buffedHalo);
+  let buffedAllies: { x: number; z: number; phase: number }[] = [];
   const auraLayer = (geometry: THREE.BufferGeometry, family: AuraFamily, layer: number) => {
     const mesh = new THREE.InstancedMesh(
       geometry,
@@ -669,6 +948,25 @@ export function createEffects(scene: THREE.Scene) {
     return mesh;
   };
   const GROUND: GroundFamily[] = ['burn', 'frost', 'shred'];
+  const fieldCrystalMesh = (family: GroundFamily) => {
+    const mesh = new THREE.InstancedMesh(
+      fieldCrystalGeometry(family),
+      new THREE.MeshStandardMaterial({
+        flatShading: true,
+        roughness: family === 'frost' ? 0.18 : 0.38,
+        metalness: family === 'frost' ? 0.15 : 0.1,
+        emissive: family === 'burn' ? '#ff5510' : family === 'shred' ? '#187a6b' : '#2a5f88',
+        emissiveIntensity: family === 'burn' ? 0.5 : 0.25,
+      }),
+      MAX_FIELD_CRYSTALS,
+    );
+    mesh.name = `field-crystals-${family}`;
+    mesh.count = 0;
+    mesh.visible = false;
+    mesh.frustumCulled = false;
+    fieldGroup.add(mesh);
+    return mesh;
+  };
   const fieldLayers = Object.fromEntries(
     GROUND.map((f) => {
       const map = new THREE.DataTexture(fieldTexturePixels(f), 16, 16);
@@ -679,11 +977,12 @@ export function createEffects(scene: THREE.Scene) {
       return [
         f,
         {
-          tiles: fieldMesh(tileGeometry, map, `field-tiles-${f}`, 0.3),
-          edge: fieldMesh(edgeGeometry, map, `field-edge-${f}`, 0.3),
-          // Solid tint, no texture: the band is thin and the texture's faint alpha would vanish.
-          glaze: fieldMesh(glazeGeometry, null, `field-glaze-${f}`, 0.15),
-          turret: fieldMesh(turretGlazeGeometry, null, `field-turret-${f}`, 0.15),
+          tiles: fieldMesh(tileGeometry, map, `field-tiles-${f}`, f === 'burn' ? 0.85 : 0.48),
+          edge: fieldMesh(edgeGeometry, map, `field-edge-${f}`, f === 'burn' ? 0.85 : 0.48),
+          // Taller translucent glaze climbing nearby walls and tower bases.
+          glaze: fieldMesh(glazeGeometry, null, `field-glaze-${f}`, 0.34),
+          turret: fieldMesh(turretGlazeGeometry, null, `field-turret-${f}`, 0.34),
+          crystals: fieldCrystalMesh(f),
         },
       ];
     }),
@@ -694,6 +993,7 @@ export function createEffects(scene: THREE.Scene) {
       edge: THREE.InstancedMesh;
       glaze: THREE.InstancedMesh;
       turret: THREE.InstancedMesh;
+      crystals: THREE.InstancedMesh;
     }
   >;
   /** Overlapping families stack a hair apart instead of z-fighting. */
@@ -737,12 +1037,12 @@ export function createEffects(scene: THREE.Scene) {
     family: GroundFamily;
     born: number;
   }[] = [];
-  // Additive: an instance colour fading to black fades the ring out.
+  // Additive octagonal pulse wave sweeping outward across enemy fields.
   const fieldPulse = new THREE.InstancedMesh(
-    new THREE.RingGeometry(0.98, 1, 64).rotateX(-Math.PI / 2),
+    new THREE.RingGeometry(0.95, 1, 8).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({
       transparent: true,
-      opacity: 0.12,
+      opacity: 0.22,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     }),
@@ -781,6 +1081,10 @@ export function createEffects(scene: THREE.Scene) {
   let seed = 0;
   /** When each tower last drew an attack (effect clock). */
   const lastDrawn = new Map<number, number>();
+  /** When each tower last spawned a cleave wave (at most one per volley, only when cleaving). */
+  const lastWave = new Map<number, number>();
+  /** Last creep hit position per tower, for target-to-target chain lightning and chain frost bounces. */
+  const lastTarget = new Map<number, { pos: THREE.Vector3; at: number }>();
   let overwriteIdx = 0;
 
   function push(e: Omit<Effect, 'age' | 'seed' | 'burstDone'>) {
@@ -805,7 +1109,16 @@ export function createEffects(scene: THREE.Scene) {
     hit(via: HitVia, tower: Tower, start: THREE.Vector3, end: THREE.Vector3, lethal: boolean) {
       const baseColor = cachedColor(tower.color);
       const style = shotStyle(tower.abilities);
+      const basic = basicGemMeta(tower.name);
+      const qScale = basic?.qScale ?? 1;
       if (via === 'attack' || via === 'split') {
+        const prevTarget = lastTarget.get(tower.id);
+        if (prevTarget) {
+          prevTarget.pos.copy(end);
+          prevTarget.at = clock;
+        } else {
+          lastTarget.set(tower.id, { pos: end.clone(), at: clock });
+        }
         // A volley in the same tick counts as one attack.
         const last = lastDrawn.get(tower.id);
         const drawn = last === undefined || last === clock || clock - last >= FX_GAP;
@@ -815,7 +1128,8 @@ export function createEffects(scene: THREE.Scene) {
           const [kind, hex] = attack;
           const tint = cachedColor(hex);
           const projectile = PROJECTILE.has(kind);
-          const preset = burstForAttack(kind);
+          const preset = burstForAttack(kind, tower.abilities);
+          const impact = impactForAttack(kind, tower.abilities);
           particles.burst(start, tint, 'muzzle', 3, 0.85);
           if (!projectile) {
             particles.burst(
@@ -829,9 +1143,9 @@ export function createEffects(scene: THREE.Scene) {
           push({
             shot: null,
             style: kind,
+            qScale: 1,
             core: tint.clone().lerp(WHITE, 0.55),
-            // Projectiles fly for most of their life, then pop as a ring on the creep.
-            impact: projectile ? 'ring' : 'none',
+            impact,
             burst: projectile ? preset : null,
             start,
             end,
@@ -842,9 +1156,10 @@ export function createEffects(scene: THREE.Scene) {
           if (kind === 'laguna' || kind === 'finger')
             push({
               shot: null,
+              qScale: 1,
               impact: 'ring',
               burst: null,
-              start: end,
+              start,
               end,
               color: tint,
               travel: 0,
@@ -854,10 +1169,15 @@ export function createEffects(scene: THREE.Scene) {
           const color = baseColor.clone();
           if (style === 'frost') color.lerp(FROST_TINT, 0.35);
           if (style === 'bolt') color.lerp(BOLT_TINT, 0.7);
-          const preset = burstForShot(style);
+          const preset = basic?.family === 'd' ? 'spark' : burstForShot(style);
+          if (basic && basic.quality >= 3) {
+            particles.burst(start, color, 'muzzle', basic.quality >= 5 ? 4 : 2, qScale * 0.75);
+          }
           if (style === 'bolt') particles.burst(end, color, 'spark', 8, lethal ? 1.3 : 1);
           push({
             shot: style,
+            gemFamily: basic?.family,
+            qScale,
             impact: IMPACT_OF[style],
             burst: style === 'bolt' ? null : preset,
             start,
@@ -865,25 +1185,33 @@ export function createEffects(scene: THREE.Scene) {
             color,
             core: color.clone().lerp(WHITE, 0.6),
             travel: style === 'bolt' ? 0.12 : TRAVEL[style],
-            size: lethal ? 1.6 : 1,
+            size: (lethal ? 1.6 : 1) * (basic ? 0.85 + basic.quality * 0.06 : 1),
           });
         }
-        const splash = via === 'attack' ? splashRadius(tower.abilities) : 0;
-        if (splash)
+      } else if (via === 'splash') {
+        // Render the cleave wave only when splash actually hits another creep (at most one per volley).
+        const splash = splashRadius(tower.abilities);
+        const prevWave = lastWave.get(tower.id);
+        if (splash && (prevWave === undefined || clock - prevWave >= FX_GAP)) {
+          lastWave.set(tower.id, clock);
+          const primary = lastTarget.get(tower.id)?.pos ?? end;
           push({
             shot: null,
+            qScale: 1,
             impact: 'wave',
             burst: null,
-            start: end,
-            end: new THREE.Vector3(end.x, 0.04, end.z),
+            start,
+            end: new THREE.Vector3(primary.x, 0.04, primary.z),
             color: baseColor,
             travel: TRAVEL.heavy,
             size: splash,
           });
+        }
       } else if (via === 'dot') {
         particles.burst(end, baseColor, 'venom', 4, 0.7);
         push({
           shot: null,
+          qScale: 1,
           impact: 'puff',
           burst: null,
           start: end,
@@ -893,17 +1221,58 @@ export function createEffects(scene: THREE.Scene) {
           size: 0.45,
         });
       } else if (via === 'effect') {
-        particles.burst(end, baseColor, 'spark', 5, 0.8);
-        push({
-          shot: null,
-          impact: 'ring',
-          burst: null,
-          start: end,
-          end,
-          color: baseColor,
-          travel: 0,
-          size: 0.6,
-        });
+        const prev = lastTarget.get(tower.id);
+        const canBounce =
+          !!prev && clock - prev.at <= 0.65 && prev.pos.distanceToSquared(end) > 0.04;
+        const attack = tower.name ? attackOf(tower.name) : null;
+        const tint = attack ? cachedColor(attack[1]) : baseColor;
+        if (canBounce && isChainLightning(tower.abilities)) {
+          particles.burst(end, tint, 'spark', 6, 0.9);
+          push({
+            shot: null,
+            style: 'zap',
+            qScale: 1,
+            core: tint.clone().lerp(WHITE, 0.65),
+            impact: 'none',
+            burst: null,
+            start: prev.pos,
+            end,
+            color: tint,
+            travel: 0.16,
+            size: lethal ? 1.3 : 0.9,
+          });
+          prev.pos.copy(end);
+          prev.at = clock;
+        } else if (canBounce && isChainFrost(tower.abilities)) {
+          push({
+            shot: null,
+            style: 'orb',
+            qScale: 0.9,
+            core: WHITE,
+            impact: 'flake',
+            burst: 'frost',
+            start: prev.pos,
+            end,
+            color: tint,
+            travel: 0.18,
+            size: lethal ? 1.4 : 1,
+          });
+          prev.pos.copy(end);
+          prev.at = clock;
+        } else {
+          particles.burst(end, tint, 'spark', 5, 0.8);
+          push({
+            shot: null,
+            qScale: 1,
+            impact: 'ring',
+            burst: null,
+            start: end,
+            end,
+            color: tint,
+            travel: 0,
+            size: 0.6,
+          });
+        }
       }
       // Splash victims are covered by the shockwave.
     },
@@ -932,6 +1301,31 @@ export function createEffects(scene: THREE.Scene) {
             auraPose.compose(auraAt.set(t.x, 0.012, t.z), flat, auraScale.setScalar(radius)),
           );
         }
+      // Identify allied towers standing within any support aura's radius for a resonance halo.
+      buffedAllies = [];
+      const supportAuras = auras.filter((a) => a.family === 'support');
+      if (supportAuras.length) {
+        for (const t of towers) {
+          if (buffedAllies.length >= MAX_AURAS) break;
+          const covered = supportAuras.some((a) => {
+            const dx = t.x - a.x;
+            const dz = t.z - a.z;
+            const d2 = dx * dx + dz * dz;
+            return d2 > 0.01 && d2 <= a.radius * a.radius;
+          });
+          if (covered) buffedAllies.push({ x: t.x, z: t.z, phase: (t.id * 0.43) % 1 });
+        }
+      }
+      buffedHalo.count = buffedAllies.length;
+      buffedHalo.visible = buffedAllies.length > 0;
+      for (let i = 0; i < buffedAllies.length; i++) {
+        const b = buffedAllies[i];
+        buffedHalo.setMatrixAt(
+          i,
+          auraPose.compose(auraAt.set(b.x, 0.24, b.z), flat, auraScale.setScalar(1)),
+        );
+      }
+      if (buffedAllies.length > 0) buffedHalo.instanceMatrix.needsUpdate = true;
       // One pulse ring per field tower; a new or merged tower (new id or name) pulses at once.
       const born = new Map(fieldPulses.map((p) => [p.id, p.born]));
       fieldPulses = [];
@@ -954,9 +1348,9 @@ export function createEffects(scene: THREE.Scene) {
       const fieldAt = new Set(subTiles.map((tile) => `${tile.family},${tile.x},${tile.z}`));
       const solid = new Set(blocked.map((c) => `${c.x},${c.z}`));
       const placed = {
-        burn: { tiles: 0, edge: 0, glaze: 0, turret: 0 },
-        frost: { tiles: 0, edge: 0, glaze: 0, turret: 0 },
-        shred: { tiles: 0, edge: 0, glaze: 0, turret: 0 },
+        burn: { tiles: 0, edge: 0, glaze: 0, turret: 0, crystals: 0 },
+        frost: { tiles: 0, edge: 0, glaze: 0, turret: 0, crystals: 0 },
+        shred: { tiles: 0, edge: 0, glaze: 0, turret: 0, crystals: 0 },
       };
       moteCount = 0;
       let rnd = 1;
@@ -1004,10 +1398,38 @@ export function createEffects(scene: THREE.Scene) {
             n[part]++,
             tile.family === 'burn' ? BURN_BAND[tile.level - 1] : tint,
           );
+          // Sprout 3D faceted frost icicles / molten crust spikes / corrosive wedges on nearby walls & towers.
+          const clusters = tile.level >= 2 ? 2 : 1;
+          for (let c = 0; c < clusters && n.crystals < MAX_FIELD_CRYSTALS; c++) {
+            const side = Math.floor(random() * 4);
+            const ang = (side * Math.PI) / 2 + (random() - 0.5) * 0.5;
+            const ox = Math.cos(ang) * 0.48;
+            const oz = Math.sin(ang) * 0.48;
+            turn.setFromAxisAngle(UP, random() * Math.PI * 2);
+            const sc = (0.75 + tile.level * 0.16) * (0.85 + random() * 0.35);
+            auraPose.compose(
+              auraAt.set(tile.x + ox, 0.02 + random() * 0.12, tile.z + oz),
+              turn,
+              auraScale.setScalar(sc),
+            );
+            layer.crystals.setMatrixAt(n.crystals, auraPose);
+            layer.crystals.setColorAt(n.crystals++, tint);
+          }
+        } else if (random() < 0.08 * tile.level && n.crystals < MAX_FIELD_CRYSTALS) {
+          // Sparse 3D terrain crystal crust shards on scorched/frozen/corroded floor tiles.
+          turn.setFromAxisAngle(UP, random() * Math.PI * 2);
+          const sc = (0.55 + tile.level * 0.12) * (0.8 + random() * 0.35);
+          auraPose.compose(
+            auraAt.set(tile.x + (random() - 0.5) * 0.72, 0.01, tile.z + (random() - 0.5) * 0.72),
+            turn,
+            auraScale.setScalar(sc),
+          );
+          layer.crystals.setMatrixAt(n.crystals, auraPose);
+          layer.crystals.setColorAt(n.crystals++, tint);
         }
-        // Ambient only: about one cell in ten per level sends a mote (animated on GPU).
+        // Ambient motes rising from the field (animated on GPU).
         if (
-          random() < (tile.family === 'burn' ? 0.04 : 0.1) * tile.level &&
+          random() < (tile.family === 'burn' ? 0.09 : 0.14) * tile.level &&
           moteCount < MAX_FIELD_MOTES
         ) {
           const i = moteCount++;
@@ -1023,7 +1445,7 @@ export function createEffects(scene: THREE.Scene) {
         }
       }
       for (const f of GROUND)
-        for (const part of ['tiles', 'edge', 'glaze', 'turret'] as const) {
+        for (const part of ['tiles', 'edge', 'glaze', 'turret', 'crystals'] as const) {
           const mesh = fieldLayers[f][part];
           mesh.count = placed[f][part];
           mesh.visible = mesh.count > 0;
@@ -1081,6 +1503,18 @@ export function createEffects(scene: THREE.Scene) {
         }
         for (const f of FAMILIES) {
           if (layers[f].pulse.count > 0) layers[f].pulse.instanceMatrix.needsUpdate = true;
+        }
+        if (buffedAllies.length > 0 && !reducedMotion) {
+          for (let i = 0; i < buffedAllies.length; i++) {
+            const b = buffedAllies[i];
+            const breath = 0.96 + 0.08 * Math.sin(clock * 2.6 + b.phase * Math.PI * 2);
+            turn.setFromAxisAngle(UP, clock * 0.45 + b.phase * Math.PI * 2);
+            buffedHalo.setMatrixAt(
+              i,
+              auraPose.compose(auraAt.set(b.x, 0.24, b.z), turn, auraScale.setScalar(breath)),
+            );
+          }
+          buffedHalo.instanceMatrix.needsUpdate = true;
         }
       }
       // Field pulses: a ring sweeps from the tower to the field's edge, fading as it goes.
@@ -1158,9 +1592,14 @@ export function createEffects(scene: THREE.Scene) {
         const t = reducedMotion ? 0.4 : Math.max(0, (f.age - f.travel) / IMPACT[f.impact]);
         pose.position.copy(f.end);
         const fade = 1 - t;
+        const dx = f.end.x - f.start.x;
+        const dz = f.end.z - f.start.z;
+        const dist = Math.hypot(dx, dz);
+        const yaw = dist > 1e-4 ? Math.atan2(dx, dz) : (f.seed % 6) * 1.047;
         switch (f.impact) {
           case 'ring':
-            pose.scale.setScalar(reducedMotion ? 0.22 : (0.2 + t * 0.65 * f.size) * fade);
+            pose.rotation.set(0, yaw, 0);
+            pose.scale.setScalar(reducedMotion ? 0.22 : (0.28 + t * 0.72 * f.size) * fade);
             break;
           case 'flake':
             pose.rotation.set(0, t * 1.2, 0);
@@ -1171,10 +1610,11 @@ export function createEffects(scene: THREE.Scene) {
             pose.scale.setScalar((0.3 + t * 0.55) * f.size * fade);
             break;
           case 'wave':
+            pose.rotation.set(0, yaw, 0);
             pose.scale.setScalar(f.size * (reducedMotion ? 1 : 0.2 + 0.8 * t));
             break;
           case 'shards':
-            pose.rotation.set(0, (f.seed % 4) * 0.4, 0);
+            pose.rotation.set(0, yaw, 0);
             pose.scale.setScalar((0.45 + t * 0.7) * f.size * fade);
             break;
         }
@@ -1199,6 +1639,8 @@ export function createEffects(scene: THREE.Scene) {
     clear() {
       effects.length = 0;
       lastDrawn.clear();
+      lastWave.clear();
+      lastTarget.clear();
       for (let i = 0; i < allInstanced.length; i++) {
         const mesh = allInstanced[i];
         mesh.count = 0;
@@ -1232,40 +1674,74 @@ export function createEffects(scene: THREE.Scene) {
   /** A projectile in flight: its mesh or glow, with a fading trail behind it. */
   function fly(f: Effect, put: (mesh: THREE.InstancedMesh, color: THREE.Color) => void) {
     const t = f.age / f.travel;
+    const qs = f.qScale;
     along(f, t, pose.position);
     for (let k = 0; k < 5; k++) {
       along(f, Math.max(0, t - (0.32 * (4 - k)) / 4), trailPts[k]);
     }
-    const tail = f.style === 'orb' ? 0.2 : f.style === 'glob' ? 0.22 : 0.12;
+    const baseTail =
+      f.style === 'orb' ? 0.2 : f.style === 'glob' ? 0.22 : f.gemFamily === 'e' ? 0.09 : 0.12;
+    const tail = baseTail * qs;
     strokes.line(
       trailPts,
       (s) => tail * s,
       f.color,
-      (s) => 0.55 * s,
+      (s) => (f.gemFamily === 'e' ? 0.35 : 0.55) * s,
       5,
     );
     switch (f.style ?? f.shot) {
       case 'orb':
-        strokes.dot(pose.position, 0.46, f.color, 0.7);
-        strokes.dot(pose.position, 0.13, WHITE, 0.95);
+        // Spinning 3D faceted crystal core + sharp diamond star glint (never a flat blurry circle).
+        pose.rotation.set(f.age * 7, f.age * 11, f.age * 5);
+        pose.scale.setScalar(1.05 * qs);
+        put(shots.heavy, f.color);
+        strokes.dot(pose.position, 0.34 * qs, f.color, 0.6);
+        strokes.dot(pose.position, 0.16 * qs, WHITE, 0.9);
         return;
       case 'glob':
-        pose.scale.setScalar(1.25);
+        pose.rotation.set(f.age * 6, f.age * 9, 0);
+        pose.scale.setScalar(1.2 * qs);
         put(shots.venom, f.color);
-        strokes.dot(pose.position, 0.36, f.color, 0.45);
+        strokes.dot(pose.position, 0.26 * qs, f.color, 0.45);
         return;
       case 'frost':
+        pose.lookAt(look.copy(f.end));
+        pose.scale.setScalar(qs);
+        strokes.dot(pose.position, 0.16 * qs, FROST_TINT, 0.55);
+        break;
       case 'arrow':
         pose.lookAt(look.copy(f.end));
+        pose.scale.setScalar(qs);
+        strokes.dot(pose.position, 0.14 * qs, WHITE, 0.7);
+        break;
+      case 'heavy':
+        pose.rotation.set(f.age * 8, f.age * 12, 0);
+        pose.scale.setScalar(qs);
+        strokes.dot(pose.position, 0.3 * qs, f.color, 0.6);
+        strokes.dot(pose.position, 0.14 * qs, WHITE, 0.85);
+        break;
+      case 'venom':
+        pose.rotation.set(f.age * 5, f.age * 8, 0);
+        pose.scale.setScalar(qs);
+        strokes.dot(pose.position, 0.22 * qs, f.color, 0.45);
         break;
       default:
-        if (f.style === 'shard') {
-          // A cut shard flies point first, with a glint.
+        if (f.style === 'shard' || f.gemFamily === 'q') {
+          // Cut crystal spearhead flies point first along +Z, with a diamond glint.
           pose.lookAt(look.copy(f.end));
-          pose.rotateX(Math.PI / 2);
-          pose.scale.set(0.8, 1.7, 0.8);
-          strokes.dot(pose.position, 0.1 + 0.06 * Math.sin(f.age * 60), WHITE, 0.9);
-        } else pose.rotation.set(0, f.age * (f.shot === 'shred' ? 40 : 12), 0);
+          pose.scale.set(0.95 * qs, 0.95 * qs, 1.35 * qs);
+          strokes.dot(pose.position, (0.14 + 0.05 * Math.sin(f.age * 60)) * qs, WHITE, 0.9);
+        } else if (f.gemFamily === 'd') {
+          // Diamond: crisp high-contrast crystal spearhead with bright 4-point star flare.
+          pose.lookAt(look.copy(f.end));
+          pose.scale.set(1.1 * qs, 1.1 * qs, 1.3 * qs);
+          strokes.dot(pose.position, 0.24 * qs, f.core ?? WHITE, 0.85);
+          strokes.dot(pose.position, 0.14 * qs, WHITE, 1);
+        } else {
+          pose.rotation.set(0, f.age * (f.shot === 'shred' ? 36 : 12), 0);
+          pose.scale.setScalar(qs);
+          if (f.shot === 'shred') strokes.dot(pose.position, 0.2 * qs, f.color, 0.5);
+        }
     }
     put(f.style ? shots.shard : shots[f.shot as Exclude<ShotStyle, 'bolt'>], f.color);
   }

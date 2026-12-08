@@ -82,11 +82,20 @@ const to = new THREE.Vector3(2, 0.5, 0);
 const mesh = (scene: THREE.Scene, name: string) =>
   scene.getObjectByName(name) as THREE.InstancedMesh;
 
-test('a splash attack lands a shell, then a shockwave sized to the splash radius', () => {
+test('a splash attack lands a shell, then a shockwave sized to the splash radius only when cleaving', () => {
+  // Single-target hit with no cleaved victims produces no cleave wave.
+  const soloScene = new THREE.Scene();
+  const soloFx = createEffects(soloScene);
+  soloFx.hit('attack', tower('gemtd_r1'), from, to, false);
+  soloFx.frame(0.3, false);
+  expect(mesh(soloScene, 'combat-impacts-wave').count).toBe(0);
+
+  // When splash damages another creep, a single cleave wave lands sized to the splash radius.
   const scene = new THREE.Scene();
   const fx = createEffects(scene);
   fx.hit('attack', tower('gemtd_r1'), from, to, false);
-  fx.hit('splash', tower('gemtd_r1'), from, to, false); // victims add nothing over the wave
+  fx.hit('splash', tower('gemtd_r1'), from, new THREE.Vector3(2.4, 0.5, 0.3), false);
+  fx.hit('splash', tower('gemtd_r1'), from, new THREE.Vector3(2.2, 0.5, -0.4), false); // extra victims add no second wave
   fx.frame(0.1, false);
   expect(mesh(scene, 'combat-projectiles-heavy').count).toBe(1);
   expect(mesh(scene, 'combat-impacts-wave').count).toBe(0);
@@ -155,7 +164,8 @@ test('strokes use indexed quads, GPU particles spawn on impact and hide under re
   // Impact burst fires once the frost projectile lands.
   fx.frame(0.15, false);
   expect(fx.particleCount).toBeGreaterThan(0);
-  const particlesMesh = scene.getObjectByName('combat-particles') as THREE.Points;
+  const particlesMesh = scene.getObjectByName('combat-particles') as THREE.Mesh;
+  expect(particlesMesh.geometry).toBeInstanceOf(THREE.InstancedBufferGeometry);
   expect(particlesMesh.visible).toBe(true);
   // Reduced motion hides particles immediately.
   fx.frame(0.01, true);
@@ -173,6 +183,74 @@ test('strokes use indexed quads, GPU particles spawn on impact and hide under re
   }
   fx.frame(0.02, false);
   expect(fx.particleCount).toBeLessThanOrEqual(600);
+});
+
+test('basic gem quality scales projectiles and chain towers bounce between creeps', () => {
+  const projScale = (name: string) => {
+    const scene = new THREE.Scene();
+    const fx = createEffects(scene);
+    fx.hit('attack', { ...tower(name), name }, from, to, false);
+    fx.frame(0.05, false);
+    const m = mesh(scene, 'combat-projectiles-frost');
+    const mat = new THREE.Matrix4();
+    m.getMatrixAt(0, mat);
+    return new THREE.Vector3().setFromMatrixScale(mat).x;
+  };
+  expect(projScale('gemtd_b111111')).toBeGreaterThan(projScale('gemtd_b1'));
+
+  // Chain lightning bounces from primary target to secondary creep via 'effect'.
+  const scene = new THREE.Scene();
+  const fx = createEffects(scene);
+  const bloodstone = { ...tower('gemtd_jixueshi'), name: 'gemtd_jixueshi' };
+  const creep2 = new THREE.Vector3(3.5, 0.5, 1.2);
+  fx.hit('attack', bloodstone, from, to, false);
+  fx.frame(0.02, false);
+  const beforeQuads = fx.strokeCount;
+  fx.hit('effect', bloodstone, from, creep2, false);
+  fx.frame(0.02, false);
+  expect(fx.strokeCount).toBeGreaterThan(beforeQuads);
+
+  // Chain frost bounces an icy orb that lands as a frost flake.
+  const frostScene = new THREE.Scene();
+  const frostFx = createEffects(frostScene);
+  const saber = { ...tower('gemtd_haibao'), name: 'gemtd_haibao' };
+  frostFx.hit('attack', saber, from, to, false);
+  frostFx.hit('effect', saber, from, creep2, false);
+  frostFx.frame(0.22, false);
+  expect(mesh(frostScene, 'combat-impacts-flake').count).toBe(1);
+
+  expect(attackOf('gemtd_zhenjiazhishi')).not.toBeNull();
+  expect(attackOf('gemtd_you238')?.[0]).toBe('shard');
+  expect(attackOf('gemtd_you235')?.[0]).toBe('line');
+});
+
+test('enemy fields sprout 3D crystals on nearby walls and support auras halo buffed allies', () => {
+  const scene = new THREE.Scene();
+  const fx = createEffects(scene);
+  const volcano = {
+    ...tower('gemtd_xuehonghuoshan'),
+    id: 1,
+    x: 0,
+    z: 0,
+    name: 'gemtd_xuehonghuoshan',
+  };
+  const opal = { ...tower('gemtd_e1'), id: 2, x: 0, z: 0, name: 'gemtd_e1' };
+  const ally = { ...tower('gemtd_d1'), id: 3, x: 2, z: 0, name: 'gemtd_d1' };
+  const farAlly = { ...tower('gemtd_d1'), id: 4, x: 15, z: 15, name: 'gemtd_d1' };
+  fx.setTowers(
+    [volcano, opal, ally, farAlly],
+    [
+      { x: 1, z: 0 },
+      { x: 2, z: 0 },
+    ],
+  );
+  const burnCrystals = mesh(scene, 'field-crystals-burn');
+  expect(burnCrystals.count).toBeGreaterThan(0);
+  expect(burnCrystals.visible).toBe(true);
+  const buffed = mesh(scene, 'aura-buffed-towers');
+  // Both volcano (same cell? d2=0 excluded) and ally (x=2, within opal radius 5.2) -> ally is haloed, farAlly is not.
+  expect(buffed.count).toBe(1);
+  expect(buffed.visible).toBe(true);
 });
 
 test('lightning strikes instantly; poison ticks puff; reduced motion skips travel', () => {

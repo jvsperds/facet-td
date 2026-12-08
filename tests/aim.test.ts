@@ -57,6 +57,11 @@ test('a tower head eases onto its target, then onto the next, and rests', () => 
   // Reduced motion snaps straight to the pose.
   aimer.update(5, 0, 1 / 60, true);
   expect(distance(yaws(), yawOf(tower, 5, 0))).toBeLessThan(1e-9);
+
+  // Losing target holds the last yaw angle instead of resetting to default.
+  const held = yaws();
+  for (let i = 0; i < 60; i++) aimer.update(undefined, undefined, 1 / 60);
+  expect(distance(yaws(), held)).toBeLessThan(1e-9);
 });
 
 test('towers without an aiming head are left alone', () => {

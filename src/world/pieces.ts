@@ -15,6 +15,7 @@ import { mergeStatic, mergedCopy } from './merge';
 import { creepPartScale } from './clearance';
 import { createEffects } from './effects';
 import { createPedalEffects } from './pedals';
+import { createTowerEffects, towerEffectLevels, type TowerEffectEntry } from './tower-effects';
 import { createInstanceBatch, createTowerBatch } from './instances';
 import { createShatterPool } from './shatter';
 import { pedalHead } from './pedal-models';
@@ -38,10 +39,53 @@ const PLINTH = 0.5 / 0.31;
 const PLINTH_HEIGHT = 0.12;
 const BAR = { width: 0.5, height: 0.07, back: '#25282C', fill: '#7ED07A', low: '#FFB3AF' };
 
+export type CreepStatus = 'frost' | 'poison' | 'burn' | 'shred' | 'stun';
+
+export const STATUS_COLORS: Record<CreepStatus, THREE.Color> = {
+  frost: new THREE.Color('#68d0ff'),
+  poison: new THREE.Color('#5cf064'),
+  burn: new THREE.Color('#ff7b3b'),
+  shred: new THREE.Color('#c882ff'),
+  stun: new THREE.Color('#ffd452'),
+};
+
+const TINT_WHITE = new THREE.Color(1, 1, 1);
+const TINT_A = new THREE.Color();
+const TINT_B = new THREE.Color();
+
+/**
+ * Compute a creep's body color multiplier from its active debuffs.
+ * Single status tints toward its signature hue; multiple statuses smoothly shimmer between them.
+ */
+export function creepStatusTint(
+  statuses: readonly CreepStatus[],
+  clock: number,
+  out: THREE.Color,
+  reducedMotion = false,
+) {
+  if (!statuses.length) return out.copy(TINT_WHITE);
+  if (statuses.length === 1 || reducedMotion) {
+    return out.copy(TINT_WHITE).lerp(STATUS_COLORS[statuses[0]], 0.62);
+  }
+  const cycle = (clock * 0.75) % statuses.length;
+  const i0 = Math.floor(cycle);
+  const i1 = (i0 + 1) % statuses.length;
+  const f = cycle - i0;
+  const smooth = f * f * (3 - 2 * f);
+  TINT_A.copy(STATUS_COLORS[statuses[i0]]);
+  TINT_B.copy(STATUS_COLORS[statuses[i1]]);
+  return out.copy(TINT_WHITE).lerp(TINT_A.lerp(TINT_B, smooth), 0.65);
+}
+
 type Piece = { sig: string | number; obj: THREE.Object3D };
 type CreepView = {
   obj: THREE.Object3D;
   skin: number;
+  /** True when the creep has permanent invisibility and is outside every True Sight tower's range. */
+  stealth: boolean;
+  /** Active visual debuffs on this creep (frost, poison, burn, shred, stun). */
+  statuses: CreepStatus[];
+  tint: THREE.Color;
   /** Health share for the bar. */
   ratio: number;
   prev: { x: number; y: number };
@@ -171,8 +215,19 @@ function shareCopy(template: THREE.Object3D) {
   return copy;
 }
 
+/** Compute the launch Y height of a tower's crystal/emitter from its bounding box. */
+export function towerMuzzleY(obj: THREE.Object3D): number {
+  obj.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(obj);
+  if (!Number.isFinite(box.max.y) || box.max.y <= box.min.y) return 1.2;
+  return Math.max(0.8, Math.min(1.9, box.max.y * 0.84));
+}
+
 /** Towers and pedals as placed on the board, seated and merged, by name and floor/turret. */
-const towerTemplates = new Map<string, { model: THREE.Object3D; paths: number[][] }>();
+const towerTemplates = new Map<
+  string,
+  { model: THREE.Object3D; paths: number[][]; muzzleY: number }
+>();
 
 /** Child indices from `root` down to `node`. */
 function pathTo(root: THREE.Object3D, node: THREE.Object3D) {
@@ -197,11 +252,13 @@ export function placedTower(name: string, floor: boolean) {
     const moving = createAimer(model).moving;
     for (const node of moving) node.userData.dynamic = true;
     mergeStatic(model, moving);
-    entry = { model, paths: moving.map((node) => pathTo(model, node)) };
+    const muzzleY = towerMuzzleY(model);
+    entry = { model, paths: moving.map((node) => pathTo(model, node)), muzzleY };
     towerTemplates.set(id, entry);
   }
-  const { model, paths } = entry;
+  const { model, paths, muzzleY } = entry;
   const copy = shareCopy(model);
+  copy.userData.muzzleY = muzzleY;
   const aimAt = model.userData.aimAt as ((x?: number, z?: number) => void) | undefined;
   if (aimAt && paths.length) {
     const pairs = paths.map((path) => [follow(model, path), follow(copy, path)] as const);
@@ -337,9 +394,11 @@ export function createPieces(
   const rebuildCreeps = () => {
     creepBatch.dispose();
     creepBatch = createInstanceBatch([...creeps.values()].map((creep) => creep.obj));
+    creepBatch.group.name = 'creep-instances';
     scene.add(creepBatch.group);
   };
   const effects = createEffects(scene);
+  const towerEffects = createTowerEffects(scene);
   const pedals = createPedalEffects(scene);
   let version = 0;
 
@@ -374,6 +433,14 @@ export function createPieces(
       grayMaterials.set(m, g);
     }
     return g;
+  };
+  const applyCreepStealth = (obj: THREE.Object3D, stealth: boolean) => {
+    obj.traverse((o) => {
+      if (!(o instanceof THREE.Mesh) || Array.isArray(o.material)) return;
+      o.userData.solid ??= o.material;
+      const solid = o.userData.solid as THREE.Material;
+      o.material = stealth ? fadedOf(solid) : solid;
+    });
   };
   const applyTowerMaterials = () => {
     for (const [k, { obj }] of cells)
@@ -582,6 +649,26 @@ export function createPieces(
   const barBack = barMesh(BAR.back, 12);
   const barFill = barMesh('#ffffff', 13);
   barFill.setColorAt(0, BAR_FILL);
+  // Orbiting 3D faceted crystal pips above debuffed creeps (one shard per active status, 1 draw call).
+  const pipGeo = new THREE.OctahedronGeometry(0.085, 0).scale(0.75, 1.55, 0.75);
+  pipGeo.computeVertexNormals();
+  const statusPips = new THREE.InstancedMesh(
+    pipGeo,
+    new THREE.MeshStandardMaterial({
+      flatShading: true,
+      roughness: 0.2,
+      metalness: 0.15,
+    }),
+    MAX_BARS * 3,
+  );
+  statusPips.name = 'creep-status-pips';
+  statusPips.count = 0;
+  statusPips.visible = false;
+  statusPips.frustumCulled = false;
+  statusPips.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(statusPips);
+  let prevPips = 0;
+  const pipPose = new THREE.Object3D();
   const barPose = new THREE.Matrix4();
   const barAt = new THREE.Vector3();
   const barSize = new THREE.Vector3();
@@ -614,11 +701,47 @@ export function createPieces(
         v = undefined;
         changed = true;
       }
+      const stealth = !game.isCreepVisible(c);
+      const statuses: CreepStatus[] = [];
+      let hasFrost = false;
+      let hasPoison = false;
+      let hasBurn = false;
+      let hasShred = false;
+      let hasStun = false;
+      for (const [modName, m] of Object.entries(c.modifiers ?? {})) {
+        if (
+          (m.states ?? []).some(
+            (st) => st === 'MODIFIER_STATE_STUNNED' || st === 'MODIFIER_STATE_ROOTED',
+          )
+        )
+          hasStun = true;
+        if (m.slow < 0 || (m.properties?.MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE ?? 0) < 0)
+          hasFrost = true;
+        if (m.poison) {
+          if (/huiyao|burn|fire|ranshao/i.test(modName)) hasBurn = true;
+          else hasPoison = true;
+        } else if (/huiyao|burn|fire|ranshao/i.test(modName)) {
+          hasBurn = true;
+        }
+        if (m.armor < 0 || (m.properties?.MODIFIER_PROPERTY_MAGICAL_RESISTANCE_BONUS ?? 0) < 0)
+          hasShred = true;
+      }
+      if (hasStun) statuses.push('stun');
+      if (hasFrost) statuses.push('frost');
+      if (hasPoison) statuses.push('poison');
+      if (hasBurn) statuses.push('burn');
+      if (hasShred) statuses.push('shred');
       if (!v) {
         const obj = creepModel(c.name, c.fly, c.boss, c.elite, skin);
+        if (stealth) applyCreepStealth(obj, true);
+        const tint = new THREE.Color(1, 1, 1);
+        obj.userData.tint = tint;
         v = {
           obj,
           skin,
+          stealth,
+          statuses,
+          tint,
           ratio: 1,
           prev: { x: c.x, y: c.y },
           cur: { x: c.x, y: c.y },
@@ -629,6 +752,13 @@ export function createPieces(
         };
         creeps.set(c.id, v);
         changed = true;
+      } else {
+        v.statuses = statuses;
+        if (v.stealth !== stealth) {
+          v.stealth = stealth;
+          applyCreepStealth(v.obj, stealth);
+          changed = true;
+        }
       }
       v.prev = v.cur;
       v.cur = { x: c.x, y: c.y };
@@ -712,6 +842,22 @@ export function createPieces(
           ...game.gems.map((g) => toScene(g.cell)),
         ]);
       }
+      const towerFxEntries: TowerEffectEntry[] = [];
+      for (const g of game.gems) {
+        if (g.name.includes('shiban')) continue;
+        const fx = towerEffectLevels(game.towerStatuses(g), g.name);
+        if (!fx.length) continue;
+        const at = toScene(g.cell);
+        const h = (cells.get(key(g.cell))?.obj.userData.muzzleY as number | undefined) ?? 1.2;
+        towerFxEntries.push({
+          x: at.x,
+          z: at.z,
+          height: h,
+          effects: fx,
+          phase: (g.id * 0.31) % 1,
+        });
+      }
+      towerEffects.setEntries(towerFxEntries);
       // Capture endpoints before removing dead creeps, so lethal shots still arrive and burst.
       const killed = new Set(game.events.filter((e) => e.type === 'kill').map((e) => e.id));
       for (const id of killed) {
@@ -749,6 +895,12 @@ export function createPieces(
           creep.obj.rotation.y,
         );
       }
+      // Track each tower's primary attack target this tick so splash cleave waves only fire when
+      // at least one *other* creep takes cleave damage.
+      const primaryTarget = new Map<number, number>();
+      for (const e of game.events) {
+        if (e.type === 'attack' && e.via === 'attack') primaryTarget.set(e.from, e.to);
+      }
       for (const e of game.events)
         if (e.type === 'leak' && castleGate) {
           const creep = creeps.get(e.id);
@@ -761,15 +913,20 @@ export function createPieces(
             attackers.push({ obj, from: obj.position.clone(), age: 0 });
           }
         } else if (e.type === 'attack') {
+          if ((e.via === 'attack' || e.via === 'split' || e.via === 'splash') && e.damage <= 0)
+            continue;
+          if (e.via === 'splash' && primaryTarget.get(e.from) === e.to) continue;
           const gem = game.gems.find((g) => g.id === e.from);
           const previous = creeps.get(e.to);
           if (!gem) continue;
           const start = toScene(gem.cell);
           const end = toScene(e);
+          const muzzleY =
+            (cells.get(key(gem.cell))?.obj.userData.muzzleY as number | undefined) ?? 1.2;
           effects.hit(
             e.via,
             tower(gem),
-            hitStart.set(start.x, 1.2, start.z),
+            hitStart.set(start.x, muzzleY, start.z),
             hitEnd.set(end.x, (previous?.height ?? 0.8) - 0.25, end.z),
             killed.has(e.to),
           );
@@ -868,6 +1025,7 @@ export function createPieces(
       const facing = camera?.quaternion ?? new THREE.Quaternion();
       barRight.set(1, 0, 0).applyQuaternion(facing);
       let bars = 0;
+      let pips = 0;
       for (const v of creeps.values()) {
         const x = v.prev.x + (v.cur.x - v.prev.x) * alpha;
         const y = v.prev.y + (v.cur.y - v.prev.y) * alpha;
@@ -882,12 +1040,33 @@ export function createPieces(
         v.obj.position.set(s.x, 0, s.z);
         const [dx, dy] = [v.cur.x - v.prev.x, v.cur.y - v.prev.y];
         if (dx || dy) v.obj.rotation.y = Math.atan2(dy, dx);
+        const stunned = v.statuses.includes('stun');
         animateCreep(
           v.limbs,
           creepClock + v.obj.id * 0.1,
           v.fly,
-          !reducedMotion && (v.fly || !!(dx || dy)),
+          !reducedMotion && !stunned && (v.fly || !!(dx || dy)),
         );
+        creepStatusTint(v.statuses, creepClock, v.tint, reducedMotion);
+        if (v.statuses.length && pips < MAX_BARS * 3) {
+          const n = v.statuses.length;
+          const orbitR = n === 1 ? 0 : 0.24;
+          const baseY = v.height - 0.12;
+          for (let k = 0; k < n && pips < MAX_BARS * 3; k++) {
+            const ang = (reducedMotion ? 0 : creepClock * 2.4) + (k * Math.PI * 2) / n;
+            pipPose.position.set(
+              s.x + Math.cos(ang) * orbitR,
+              baseY + (reducedMotion ? 0 : Math.sin(creepClock * 4 + k) * 0.03),
+              s.z + Math.sin(ang) * orbitR,
+            );
+            pipPose.rotation.set(0, ang * 1.5, 0);
+            pipPose.scale.setScalar(1);
+            pipPose.updateMatrix();
+            statusPips.setMatrixAt(pips, pipPose.matrix);
+            statusPips.setColorAt(pips, STATUS_COLORS[v.statuses[k]]);
+            pips++;
+          }
+        }
         if (v.ratio > 0 && bars < MAX_BARS) {
           // The fill is left-aligned on its backing in screen space.
           barAt.set(s.x, v.height, s.z);
@@ -904,6 +1083,13 @@ export function createPieces(
       }
       towerBatch.update();
       creepBatch.update();
+      statusPips.count = pips;
+      statusPips.visible = pips > 0;
+      if (pips > 0 || prevPips > 0) {
+        statusPips.instanceMatrix.needsUpdate = true;
+        if (statusPips.instanceColor) statusPips.instanceColor.needsUpdate = true;
+      }
+      prevPips = pips;
       barBack.count = barFill.count = bars;
       barBack.instanceMatrix.needsUpdate = barFill.instanceMatrix.needsUpdate = true;
       if (barFill.instanceColor) barFill.instanceColor.needsUpdate = true;
@@ -911,13 +1097,15 @@ export function createPieces(
       for (const g of game.gems) {
         const obj = cells.get(key(g.cell))?.obj;
         const t = g.target !== null ? creeps.get(g.target) : undefined;
-        // Aura-only towers keep a static model.
-        if (!obj || !game.attacks(g.name)) continue;
+        // Aura-only and zero-damage towers keep a static model.
+        const maxDamage = Number(game.unit(g.name)?.AttackDamageMax ?? 0);
+        if (!obj || !game.attacks(g.name) || maxDamage <= 0) continue;
         // Heads ease toward the target and turn smoothly onto the next one (issue #14).
         const aimer = obj.userData.aimer as ReturnType<typeof createAimer>;
         aimer.update(t?.obj.position.x, t?.obj.position.z, dt, reducedMotion);
       }
       effects.frame(dt, reducedMotion, camera);
+      towerEffects.frame(dt, reducedMotion);
       pedals.frame(dt, reducedMotion);
     },
   };
